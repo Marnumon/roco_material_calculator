@@ -29,7 +29,7 @@ _FRAME_RE = re.compile(r"^frame_(\d+)\.png$")
 # 桌面端通过子进程标准输出识别「本轮截图已结束」的标记前缀。
 # 结束截图后子进程先写 manifest 再输出该标记，桌面端即可立刻刷新界面与恢复窗口，
 # 不必等待子进程完成退出清理（打包后这段清理可能耗时数秒）。
-CAPTURE_FINISH_ENV = "MATERIAL_TRACKER_CAPTURE_MARKER"
+CAPTURE_FINISH_ENV = "ROCO_MATERIAL_CALCULATOR_CAPTURE_MARKER"
 _CAPTURE_FINISH_PREFIX = "__capture_round_finished__:"
 
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"

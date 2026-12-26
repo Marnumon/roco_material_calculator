@@ -1,4 +1,4 @@
-# MaterialTracker
+# RocoMaterialCalculator
 
 洛克王国采集物计算器，通过识别采集前后的背包截图，自动对比材料数量变化并生成增减看板。
 

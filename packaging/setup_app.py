@@ -1,7 +1,7 @@
-"""MaterialTracker 轻量安装引导：选择目录并解压内嵌发布包。
+"""RocoMaterialCalculator 轻量安装引导：选择目录并解压内嵌发布包。
 
 - 不写注册表、不建开始菜单/桌面快捷方式（纯绿色安装）；
-- 默认解压到 %LOCALAPPDATA%\\Programs\\MaterialTracker，可改任意可写目录；
+- 默认解压到 %LOCALAPPDATA%\\Programs\\RocoMaterialCalculator，可改任意可写目录；
 - 解压内容与 release zip 完全一致（主程序、_internal、resources、Uninstall.exe）；
 - 若目标已存在，仅覆盖程序文件，不删除已有 data/ 历史任务。
 """
@@ -14,7 +14,7 @@ import tempfile
 import zipfile
 from pathlib import PurePosixPath
 
-APP_DIR_NAME = "MaterialTracker"
+APP_DIR_NAME = "RocoMaterialCalculator"
 
 
 def payload_path() -> str:
@@ -53,8 +53,8 @@ def install_to(parent: str, payload: str) -> str:
         validate_archive(zf)
         zf.extractall(parent)
     target = os.path.join(parent, APP_DIR_NAME)
-    if not os.path.isfile(os.path.join(target, "MaterialTracker.exe")):
-        raise RuntimeError("安装后未找到 MaterialTracker.exe")
+    if not os.path.isfile(os.path.join(target, "RocoMaterialCalculator.exe")):
+        raise RuntimeError("安装后未找到 RocoMaterialCalculator.exe")
     return target
 
 
@@ -63,7 +63,7 @@ def run_gui() -> int:
     from tkinter import filedialog, messagebox
 
     root = tk.Tk()
-    root.title("MaterialTracker 安装")
+    root.title("RocoMaterialCalculator 安装")
     root.geometry("560x215")
     root.resizable(False, False)
 
@@ -73,7 +73,7 @@ def run_gui() -> int:
     frame = tk.Frame(root, padx=16, pady=14)
     frame.pack(fill="both", expand=True)
 
-    tk.Label(frame, text="安装位置（将在该目录下创建 MaterialTracker 文件夹）：", anchor="w").pack(fill="x")
+    tk.Label(frame, text="安装位置（将在该目录下创建 RocoMaterialCalculator 文件夹）：", anchor="w").pack(fill="x")
     row = tk.Frame(frame)
     row.pack(fill="x", pady=(6, 8))
     entry = tk.Entry(row, textvariable=parent_var)
@@ -90,15 +90,15 @@ def run_gui() -> int:
     def do_install() -> None:
         parent = os.path.expandvars(os.path.expanduser(parent_var.get().strip()))
         if not parent:
-            messagebox.showerror("MaterialTracker 安装", "请先选择安装位置。")
+            messagebox.showerror("RocoMaterialCalculator 安装", "请先选择安装位置。")
             return
         try:
             os.makedirs(parent, exist_ok=True)
         except OSError as exc:
-            messagebox.showerror("MaterialTracker 安装", f"无法创建目录：\n{parent}\n{exc}")
+            messagebox.showerror("RocoMaterialCalculator 安装", f"无法创建目录：\n{parent}\n{exc}")
             return
         if not is_writable_dir(parent):
-            messagebox.showerror("MaterialTracker 安装", f"该目录不可写，请更换其他位置：\n{parent}")
+            messagebox.showerror("RocoMaterialCalculator 安装", f"该目录不可写，请更换其他位置：\n{parent}")
             return
         target = os.path.join(parent, APP_DIR_NAME)
         if os.path.isdir(target) and os.listdir(target):
@@ -119,20 +119,20 @@ def run_gui() -> int:
             status_var.set("安装失败。")
             install_button.config(state="normal")
             browse_button.config(state="normal")
-            messagebox.showerror("MaterialTracker 安装失败", str(exc))
+            messagebox.showerror("RocoMaterialCalculator 安装失败", str(exc))
             return
         status_var.set("安装完成。")
         messagebox.showinfo(
-            "MaterialTracker 安装完成",
+            "RocoMaterialCalculator 安装完成",
             f"已安装到：\n{installed}\n\n"
-            f"启动程序：{os.path.join(installed, 'MaterialTracker.exe')}\n"
-            f"卸载方式：运行 {os.path.join(installed, 'Uninstall.exe')}（会删除整个 MaterialTracker 目录及全部数据）",
+            f"启动程序：{os.path.join(installed, 'RocoMaterialCalculator.exe')}\n"
+            f"卸载方式：运行 {os.path.join(installed, 'Uninstall.exe')}（会删除整个 RocoMaterialCalculator 目录及全部数据）",
         )
         root.destroy()
 
     tk.Label(
         frame,
-        text="绿色安装：不写注册表，不创建快捷方式；删除 MaterialTracker 整个文件夹即彻底移除。",
+        text="绿色安装：不写注册表，不创建快捷方式；删除 RocoMaterialCalculator 整个文件夹即彻底移除。",
         anchor="w",
         fg="#555555",
     ).pack(fill="x", pady=(0, 8))

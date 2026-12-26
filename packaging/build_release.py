@@ -1,12 +1,12 @@
-"""构建 MaterialTracker 发布包。
+"""构建 RocoMaterialCalculator 发布包。
 
 用法（项目根目录）：
     python packaging/build_release.py            # 跑测试 + 完整构建
     python packaging/build_release.py --skip-tests
 
 产物（release/）：
-    MaterialTracker-v<version>-win64.zip
-    MaterialTracker-v<version>-win64-setup.exe
+    RocoMaterialCalculator-v<version>-win64.zip
+    RocoMaterialCalculator-v<version>-win64-setup.exe
     SHA256SUMS.txt
 
 源代码目录中不产生需提交的产物：build/、dist/、release/ 均在 .gitignore 中。
@@ -26,7 +26,7 @@ import zipfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / "packaging"
 VERSION = (PACKAGING / "version.txt").read_text(encoding="utf-8").strip()
-APP_NAME = "MaterialTracker"
+APP_NAME = "RocoMaterialCalculator"
 BUILD = ROOT / "build"
 DIST = ROOT / "dist"
 RELEASE = ROOT / "release"
@@ -318,7 +318,7 @@ def build_setup(zip_path: pathlib.Path) -> pathlib.Path:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="构建 MaterialTracker 发布包")
+    parser = argparse.ArgumentParser(description="构建 RocoMaterialCalculator 发布包")
     parser.add_argument("--skip-tests", action="store_true", help="跳过构建前的全量 pytest")
     args = parser.parse_args()
 

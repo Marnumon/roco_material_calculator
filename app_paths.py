@@ -1,7 +1,7 @@
 """运行时路径解析：统一源码运行与打包（PyInstaller onedir）两种形态。
 
 - 源码运行：根目录 = 本文件所在项目根；
-- 打包运行：根目录 = 可执行文件所在目录（MaterialTracker/），
+- 打包运行：根目录 = 可执行文件所在目录（RocoMaterialCalculator/），
   数据写在程序旁的 data/，模板与图标从程序旁的 resources/ 读取；
   若外部 resources/ 缺失，再回退到打包内置目录。
 """
@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import sys
 
-APP_NAME = "MaterialTracker"
+APP_NAME = "RocoMaterialCalculator"
 
 
 def is_frozen() -> bool:

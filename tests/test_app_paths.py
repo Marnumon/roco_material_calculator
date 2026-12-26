@@ -34,10 +34,10 @@ def test_source_defaults_use_runtime_paths() -> None:
 
 
 def test_frozen_paths_prefer_external_resources(monkeypatch, tmp_path) -> None:
-    app_dir = tmp_path / "MaterialTracker"
+    app_dir = tmp_path / "RocoMaterialCalculator"
     internal = app_dir / "_internal"
     internal.mkdir(parents=True)
-    exe = app_dir / "MaterialTracker.exe"
+    exe = app_dir / "RocoMaterialCalculator.exe"
     exe.write_text("", encoding="utf-8")
     external_resources = app_dir / "resources"
     external_resources.mkdir()
@@ -55,10 +55,10 @@ def test_frozen_paths_prefer_external_resources(monkeypatch, tmp_path) -> None:
 
 
 def test_frozen_resources_fallback_to_bundle(monkeypatch, tmp_path) -> None:
-    app_dir = tmp_path / "MaterialTracker"
+    app_dir = tmp_path / "RocoMaterialCalculator"
     internal = app_dir / "_internal"
     (internal / "resources").mkdir(parents=True)
-    exe = app_dir / "MaterialTracker.exe"
+    exe = app_dir / "RocoMaterialCalculator.exe"
     exe.write_text("", encoding="utf-8")
 
     monkeypatch.setattr(sys, "frozen", True, raising=False)
@@ -70,7 +70,7 @@ def test_frozen_resources_fallback_to_bundle(monkeypatch, tmp_path) -> None:
 
 def test_build_command_uses_self_subcommands_when_frozen(monkeypatch) -> None:
     monkeypatch.setattr(app_paths, "is_frozen", lambda: True)
-    fake_exe = r"C:\Apps\MaterialTracker\MaterialTracker.exe"
+    fake_exe = r"C:\Apps\RocoMaterialCalculator\RocoMaterialCalculator.exe"
     monkeypatch.setattr(sys, "executable", fake_exe)
 
     assert desktop.build_command("capture_before", "t1") == [
