@@ -1,5 +1,5 @@
-# 开发环境：D:\miniconda3\envs\locke（Python 3.11.18）
-# 安装：conda create -n locke python=3.11 && pip install -r requirements.txt
+# 开发环境：D:\miniconda3\envs\roco（Python 3.11.18）
+# 安装：conda create -n roco python=3.11 && pip install -r requirements.txt
 # 测试：python -m pytest -q
 
 numpy==2.4.6
