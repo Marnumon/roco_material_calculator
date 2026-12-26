@@ -74,6 +74,9 @@ CAPTURE_COLUMN_WIDTH = 230
 # 让「背包为空」按钮在 0 张截图时也有位置，且有无截图时布局高度稳定；
 # 截图多于一行时该行自然增高，不会裁切缩略图。
 CAPTURE_THUMBS_MIN_HEIGHT = 104
+# 缩略图只展示最前面的 2 张（恰好一行），避免多于两张时换行撑高布局；
+# 删除靠前的截图后，后续帧会依次前移补位。
+CAPTURE_THUMB_SLOTS = 2
 
 # 软件窗口图标：取自材料图标里的向阳花，裁掉透明边距后逐帧生成多尺寸 ICO，
 # 覆盖 tkinter 默认羽毛图标；Windows 任务栏取 32px 帧时也能保持清晰。
@@ -386,14 +389,24 @@ _CAPTURE_DONE = "__capture_done__"
 _FRAME_NAME_RE = re.compile(r"^frame_(\d+)\.png$")
 
 
-def capture_done_token(phase: str) -> tuple[str, str]:
-    """采集子进程结束消息：与 analyze 的普通 DONE 区分开。"""
-    return (_CAPTURE_DONE, phase)
+def capture_done_token(phase: str, pid: int | None = None) -> tuple[Any, ...]:
+    """采集子进程结束消息：与 analyze 的普通 DONE 区分开。
+
+    携带 pid 时用于区分同阶段先后两轮子进程：旧进程延迟投递的结束消息
+    不应清掉新一轮子进程的状态。不传 pid 时保持原来的两元组形状。
+    """
+    if pid is None:
+        return (_CAPTURE_DONE, phase)
+    return (_CAPTURE_DONE, phase, int(pid))
 
 
 def is_capture_done(item: Any) -> str | None:
     """若 item 是采集结束消息则返回 phase，否则返回 None。"""
-    if isinstance(item, tuple) and len(item) == 2 and item[0] == _CAPTURE_DONE:
+    if (
+        isinstance(item, tuple)
+        and len(item) in (2, 3)
+        and item[0] == _CAPTURE_DONE
+    ):
         return str(item[1])
     return None
 
@@ -518,6 +531,11 @@ def phase_frames(task_id: str, phase: str) -> list[str]:
         return manifest.scan_frames(task.round_directory(task_id, phase))
     except OSError:
         return []
+
+
+def visible_capture_frames(frames: list[str]) -> list[str]:
+    """缩略图区实际展示的帧：只取最前面 CAPTURE_THUMB_SLOTS 张。"""
+    return list(frames[:CAPTURE_THUMB_SLOTS])
 
 
 def _next_frame_number(frames: list[str]) -> int:
@@ -1002,6 +1020,9 @@ def start_process(kind: str, task_id: str | None = None) -> subprocess.Popen:
     cmd = build_command(kind, task_id)
     env = dict(os.environ)
     env.setdefault("PYTHONIOENCODING", "utf-8")
+    if kind in ("capture_before", "capture_after"):
+        # 采集子进程写完后立刻输出结束标记，桌面端可即时刷新/恢复窗口。
+        env[manifest.CAPTURE_FINISH_ENV] = "1"
     kwargs: dict[str, Any] = {
         "cwd": PROJECT_ROOT,
         "env": env,
@@ -1198,6 +1219,8 @@ class DesktopApp:
         self.board: dict[str, Any] | None = None
         self.proc: subprocess.Popen | None = None
         self.capture_procs: dict[str, subprocess.Popen] = {}
+        # 已收到结束标记、正在等待子进程退出的阶段：界面按「已结束」呈现。
+        self._capture_finishing: set[str] = set()
         self._capture_buttons: dict[str, Any] = {}
         self._page: str = "home"
 
@@ -1216,7 +1239,7 @@ class DesktopApp:
         self._build_detail()
 
         self._show_home()
-        self.root.after(100, self._poll)
+        self.root.after(50, self._poll)
 
     def _apply_app_icon(self) -> None:
         """用向阳花替换 tkinter 默认羽毛图标；图标读取失败不影响程序启动。"""
@@ -1445,7 +1468,8 @@ class DesktopApp:
         if button is None:
             return
         proc = self.capture_procs.get(phase)
-        running = proc is not None and proc.poll() is None
+        finishing = phase in getattr(self, "_capture_finishing", set())
+        running = proc is not None and proc.poll() is None and not finishing
         button.configure(text=capture_button_label(running))
 
     def _refresh_capture_zone(self, phase: str) -> None:
@@ -1476,10 +1500,12 @@ class DesktopApp:
                 command=lambda ph=phase: self._declare_empty_backpack(ph),
             ).grid(row=0, column=0, sticky="w")
 
-        for index, path in enumerate(frames):
+        # 最多展示前 2 张（始终只有一行、不改变区域高度）；删掉靠前截图后，
+        # 后面的帧会按扫描顺序前移补入展示位。
+        for index, path in enumerate(visible_capture_frames(frames)):
             # 删除按钮放在缩略图正下方，卡片之间只留 1px 间隙，节省横向空间。
             card = self.ttk.Frame(container, padding=1)
-            card.grid(row=index // 2, column=index % 2, sticky="nw", padx=1, pady=1)
+            card.grid(row=0, column=index, sticky="nw", padx=1, pady=1)
             thumb = self._thumbnail(path)
             label = (
                 self.ttk.Label(card, image=thumb, cursor="hand2")
@@ -1524,7 +1550,8 @@ class DesktopApp:
     def _toggle_hotkey_capture(self, phase: str) -> None:
         """截图按钮：未运行则开始，运行中则发送结束热键。"""
         proc = self.capture_procs.get(phase)
-        if proc is not None and proc.poll() is None:
+        finishing = phase in getattr(self, "_capture_finishing", set())
+        if proc is not None and proc.poll() is None and not finishing:
             self._finish_hotkey_capture(phase)
             return
         self._start_hotkey_capture(phase)
@@ -1556,7 +1583,8 @@ class DesktopApp:
             self._finish_hotkey_capture(other)
         if phase in getattr(self, "capture_procs", {}):
             proc = self.capture_procs[phase]
-            if proc is not None and proc.poll() is None:
+            finishing = phase in getattr(self, "_capture_finishing", set())
+            if proc is not None and proc.poll() is None and not finishing:
                 return
         kind = "capture_before" if phase == task.PHASE_BEFORE else "capture_after"
         try:
@@ -1564,12 +1592,13 @@ class DesktopApp:
         except (OSError, ValueError):
             return
         self.capture_procs[phase] = proc
+        getattr(self, "_capture_finishing", set()).discard(phase)
         self._refresh_capture_button(phase)
         self._minimize_window()
         label = "采集前" if phase == task.PHASE_BEFORE else "采集后"
         threading.Thread(
             target=pump_process,
-            args=(proc, f"{label}截图", self.output, capture_done_token(phase)),
+            args=(proc, f"{label}截图", self.output, capture_done_token(phase, proc.pid)),
             daemon=True,
         ).start()
 
@@ -1580,9 +1609,59 @@ class DesktopApp:
             pass
 
     def _restore_window(self) -> None:
+        """结束截图后恢复并激活窗口（退出最小化，带到最前并抢回焦点）。
+
+        Tk 的 deiconify/lift 在 Windows 上不一定能从后台把窗口带到前台，
+        这里额外用 Win32 API 恢复显示、置顶再取消置顶并激活窗口。
+        """
+        root = self.root
         try:
-            self.root.deiconify()
-            self.root.lift()
+            root.deiconify()
+            root.lift()
+            root.focus_force()
+        except Exception:
+            pass
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+            user32.GetAncestor.restype = wintypes.HWND
+            user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+            user32.SetWindowPos.argtypes = [
+                wintypes.HWND,
+                wintypes.HWND,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                wintypes.UINT,
+            ]
+            user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+            user32.BringWindowToTop.argtypes = [wintypes.HWND]
+            user32.GetForegroundWindow.restype = wintypes.HWND
+            user32.keybd_event.argtypes = [
+                wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t
+            ]
+            user32.keybd_event.restype = None
+
+            hwnd = int(root.winfo_id())
+            top = int(user32.GetAncestor(hwnd, 2) or hwnd)  # GA_ROOT
+            SW_RESTORE = 9
+            SWP_NOSIZE, SWP_NOMOVE, SWP_SHOWWINDOW = 0x0001, 0x0002, 0x0040
+            flags = SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW
+            user32.ShowWindow(top, SW_RESTORE)
+            user32.SetWindowPos(top, -1, 0, 0, 0, 0, flags)  # HWND_TOPMOST
+            user32.SetWindowPos(top, -2, 0, 0, 0, 0, flags)  # HWND_NOTOPMOST
+            if int(user32.GetForegroundWindow()) != top:
+                # 后台进程默认不允许抢占前台，先模拟一次 Alt 轻按解锁。
+                user32.keybd_event(0x12, 0, 0, 0)
+                user32.keybd_event(0x12, 0, 2, 0)
+                user32.SetForegroundWindow(top)
+            user32.BringWindowToTop(top)
         except Exception:
             pass
 
@@ -2344,11 +2423,34 @@ class DesktopApp:
         return
 
     def _any_capture_running(self) -> bool:
-        """是否还有截图子进程在运行（含尚未被 done token 清理的已退出项）。"""
+        """是否还有截图子进程在运行（已收到结束标记的阶段除外）。"""
+        finishing = getattr(self, "_capture_finishing", set())
         return any(
-            proc is not None and proc.poll() is None
-            for proc in self.capture_procs.values()
+            phase not in finishing and proc is not None and proc.poll() is None
+            for phase, proc in self.capture_procs.items()
         )
+
+    def _on_capture_finished_early(self, phase: str, proc: Any) -> None:
+        """收到子进程结束标记：立刻刷新缩略图并恢复窗口。
+
+        子进程写完 manifest 后会立即输出标记；桌面端不等它完成退出清理就
+        刷新界面并主动结束残留进程，避免打包环境下退出耗时造成几秒延迟。
+        """
+        finishing = getattr(self, "_capture_finishing", None)
+        if finishing is None:
+            finishing = self._capture_finishing = set()
+        if phase in finishing:
+            return
+        finishing.add(phase)
+        if proc is not None and proc.poll() is None:
+            with contextlib.suppress(OSError):
+                proc.terminate()
+        if not self._any_capture_running():
+            self._restore_window()
+        if self.current_task:
+            self._refresh_capture_zone(phase)
+            self._refresh_collect_area()
+        self._refresh_task_list()
 
     def _poll(self) -> None:
         while True:
@@ -2358,19 +2460,49 @@ class DesktopApp:
                 break
             capture_phase = is_capture_done(item)
             if capture_phase is not None:
-                # 一轮快捷键截图结束：刷新该轮缩略图与主页列表。
+                token_pid = (
+                    item[2]
+                    if isinstance(item, tuple) and len(item) >= 3
+                    else None
+                )
+                proc = self.capture_procs.get(capture_phase)
+                if token_pid is not None and (
+                    proc is None or getattr(proc, "pid", None) != token_pid
+                ):
+                    # 同阶段旧进程的延迟结束消息：不能影响新一轮截图状态。
+                    continue
+                finishing = getattr(self, "_capture_finishing", set())
+                marked = capture_phase in finishing
+                finishing.discard(capture_phase)
                 self.capture_procs.pop(capture_phase, None)
-                # 仅在没有任何截图进程运行时才恢复窗口；否则阶段互斥结束旧轮的
-                # 延迟 done token 会把刚启动的新一轮截图窗口恢复出来遮挡游戏。
-                if not self._any_capture_running():
-                    self._restore_window()
-                if self.current_task:
-                    self._refresh_capture_zone(capture_phase)
-                    self._refresh_collect_area()
-                self._refresh_task_list()
+                if marked:
+                    # 收到结束标记时界面已经刷新并恢复过窗口，这里只收尾按钮。
+                    self._refresh_capture_button(capture_phase)
+                    if self.current_task:
+                        self._refresh_collect_area()
+                else:
+                    # 按钮结束/异常退出等未走结束标记的兜底路径。
+                    # 仅在没有任何截图进程运行时才恢复窗口；否则阶段互斥结束旧轮的
+                    # 延迟 done token 会把刚启动的新一轮截图窗口恢复出来遮挡游戏。
+                    if not self._any_capture_running():
+                        self._restore_window()
+                    if self.current_task:
+                        self._refresh_capture_zone(capture_phase)
+                        self._refresh_collect_area()
+                    self._refresh_task_list()
                 label = "采集前" if capture_phase == task.PHASE_BEFORE else "采集后"
                 self._append_status(f"{label}截图采集已结束")
                 continue
+            if isinstance(item, str):
+                parsed = manifest.parse_finish_marker(item)
+                if parsed is not None:
+                    finish_phase, finish_pid = parsed
+                    proc = self.capture_procs.get(finish_phase)
+                    if proc is not None and (
+                        finish_pid is None or getattr(proc, "pid", None) == finish_pid
+                    ):
+                        self._on_capture_finished_early(finish_phase, proc)
+                    continue
             if item is DONE:
                 self.proc = None
                 self._set_busy(False)
@@ -2382,7 +2514,7 @@ class DesktopApp:
                     self._refresh_board()
                 continue
             self._append_status(str(item))
-        self.root.after(100, self._poll)
+        self.root.after(50, self._poll)
 
     def _new_task(self) -> None:
         """本地新建任务并直接进入其采集区（不启动阻塞子进程）。"""

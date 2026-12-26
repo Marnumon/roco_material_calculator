@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+import struct
 import threading
 from datetime import datetime
 from typing import Any
@@ -25,11 +26,73 @@ from modules.storage import load_json, save_raw
 MANIFEST_NAME = "manifest.json"
 _FRAME_RE = re.compile(r"^frame_(\d+)\.png$")
 
+# 桌面端通过子进程标准输出识别「本轮截图已结束」的标记前缀。
+# 结束截图后子进程先写 manifest 再输出该标记，桌面端即可立刻刷新界面与恢复窗口，
+# 不必等待子进程完成退出清理（打包后这段清理可能耗时数秒）。
+CAPTURE_FINISH_ENV = "MATERIAL_TRACKER_CAPTURE_MARKER"
+_CAPTURE_FINISH_PREFIX = "__capture_round_finished__:"
+
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_PNG_IEND = b"\x00\x00\x00\x00IEND\xae\x42\x60\x82"
+
 _write_lock = threading.Lock()
 
 
+def finish_marker(phase: str, pid: int | None = None) -> str:
+    """构造采集结束标记行（供子进程输出给桌面端）。"""
+    suffix = "" if pid is None else f":{int(pid)}"
+    return f"{_CAPTURE_FINISH_PREFIX}{phase}{suffix}"
+
+
+def parse_finish_marker(line: Any) -> tuple[str, int | None] | None:
+    """解析采集结束标记；不是标记返回 None。"""
+    if not isinstance(line, str):
+        return None
+    text = line.strip()
+    if not text.startswith(_CAPTURE_FINISH_PREFIX):
+        return None
+    rest = text[len(_CAPTURE_FINISH_PREFIX):]
+    phase, _, pid_text = rest.partition(":")
+    if phase not in ("before", "after"):
+        return None
+    try:
+        pid = int(pid_text) if pid_text else None
+    except ValueError:
+        pid = None
+    return phase, pid
+
+
+def _png_size_fast(path: str) -> tuple[int, int] | None:
+    """仅读 PNG 头尾校验并取尺寸；非完整 PNG 返回 None 交给解码兜底。"""
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(24)
+            if (
+                len(head) < 24
+                or head[:8] != _PNG_SIGNATURE
+                or head[12:16] != b"IHDR"
+            ):
+                return None
+            handle.seek(-len(_PNG_IEND), os.SEEK_END)
+            if handle.read(len(_PNG_IEND)) != _PNG_IEND:
+                return None
+        width, height = struct.unpack(">II", head[16:24])
+        if width <= 0 or height <= 0:
+            return None
+        return (int(width), int(height))
+    except (OSError, struct.error, ValueError):
+        return None
+
+
 def _size_of(path: str) -> tuple[int, int]:
-    """读取图片 (宽, 高)；无法解码返回 (0, 0)。"""
+    """读取图片 (宽, 高)；无法解码返回 (0, 0)。
+
+    采集帧都是 PNG：先校验签名/IHDR 与末尾 IEND 直接取尺寸（避免对每张
+    全尺寸图解码，结束截图时可马上写清单）；校验不通过再走完整解码。
+    """
+    fast = _png_size_fast(path)
+    if fast is not None:
+        return fast
     try:
         data = np.fromfile(path, dtype=np.uint8)
         image = cv2.imdecode(data, cv2.IMREAD_COLOR)

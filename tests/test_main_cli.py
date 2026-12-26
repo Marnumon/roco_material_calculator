@@ -1,11 +1,13 @@
 """采集 CLI 参数与轮次准备测试：只测解析与目录，不启动热键。"""
 
+import os
+import time
 from datetime import datetime
 
 import pytest
 
 import main
-from inventory import task
+from inventory import manifest, task
 
 
 def test_parse_args_requires_phase() -> None:
@@ -82,3 +84,91 @@ def test_prepare_round_creates_phase_directory(monkeypatch, tmp_path) -> None:
     import os
 
     assert os.path.isdir(directory)
+
+
+def test_main_finish_announces_marker_and_exits_promptly(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    """热键结束：唤醒不再等 0.5s 轮询，且输出带 pid 的结束标记。"""
+    monkeypatch.setattr(task, "TASKS_DIR", str(tmp_path / "tasks"))
+    monkeypatch.setattr(
+        task, "CURRENT_TASK_PATH", str(tmp_path / "tasks" / "current.json")
+    )
+    monkeypatch.setenv(manifest.CAPTURE_FINISH_ENV, "1")
+    writes: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        manifest,
+        "write_manifest",
+        lambda tid, ph, d: writes.append((tid, ph)) or d,
+    )
+
+    class FakeListener:
+        def __init__(self) -> None:
+            self.stopped = False
+
+        def stop(self) -> None:
+            self.stopped = True
+
+    listener = FakeListener()
+
+    def fake_hotkey(**kwargs):
+        # 模拟 Ctrl+Alt+Enter 回调在监听线程里立即触发。
+        kwargs["on_finish"](None)
+        return listener, object()
+
+    monkeypatch.setattr(main.capture, "start_manual_capture_hotkey", fake_hotkey)
+
+    started = time.monotonic()
+    rc = main.main(["--phase", "before", "--task-id", "task-marker"])
+    elapsed = time.monotonic() - started
+
+    assert rc == 0
+    assert elapsed < 1.0
+    assert writes == [("task-marker", "before")]
+    assert listener.stopped is True
+    out = capsys.readouterr().out
+    assert manifest.finish_marker("before", os.getpid()) in out
+
+
+def test_main_finish_announces_marker_and_exits_promptly(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    """热键结束：唤醒不再等 0.5s 轮询，且输出带 pid 的结束标记。"""
+    monkeypatch.setattr(task, "TASKS_DIR", str(tmp_path / "tasks"))
+    monkeypatch.setattr(
+        task, "CURRENT_TASK_PATH", str(tmp_path / "tasks" / "current.json")
+    )
+    monkeypatch.setenv(manifest.CAPTURE_FINISH_ENV, "1")
+    writes: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        manifest,
+        "write_manifest",
+        lambda tid, ph, d: writes.append((tid, ph)) or d,
+    )
+
+    class FakeListener:
+        def __init__(self) -> None:
+            self.stopped = False
+
+        def stop(self) -> None:
+            self.stopped = True
+
+    listener = FakeListener()
+
+    def fake_hotkey(**kwargs):
+        # 模拟 Ctrl+Alt+Enter 回调在监听线程里立即触发。
+        kwargs["on_finish"](None)
+        return listener, object()
+
+    monkeypatch.setattr(main.capture, "start_manual_capture_hotkey", fake_hotkey)
+
+    started = time.monotonic()
+    rc = main.main(["--phase", "before", "--task-id", "task-marker"])
+    elapsed = time.monotonic() - started
+
+    assert rc == 0
+    assert elapsed < 1.0
+    assert writes == [("task-marker", "before")]
+    assert listener.stopped is True
+    out = capsys.readouterr().out
+    assert manifest.finish_marker("before", os.getpid()) in out

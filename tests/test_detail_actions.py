@@ -71,8 +71,41 @@ def test_any_capture_running() -> None:
         "after": FakeProc(True),
     }
     assert app._any_capture_running() is True
+    app._capture_finishing = {"after"}
+    assert app._any_capture_running() is False
+    app._capture_finishing = set()
+    assert app._any_capture_running() is True
     app.capture_procs["after"] = FakeProc(False)
     assert app._any_capture_running() is False
+
+
+def test_on_capture_finished_early_terminates_and_restores() -> None:
+    class FakeProc:
+        def __init__(self) -> None:
+            self.running = True
+            self.terminated = False
+
+        def poll(self):
+            return None if self.running else 0
+
+        def terminate(self) -> None:
+            self.terminated = True
+            self.running = False
+
+    app = object.__new__(desktop.DesktopApp)
+    proc = FakeProc()
+    calls: list[str] = []
+    app.capture_procs = {"before": proc}
+    app._capture_finishing = set()
+    app.current_task = None
+    app._restore_window = lambda: calls.append("restore")
+    app._refresh_task_list = lambda: calls.append("list")
+
+    app._on_capture_finished_early("before", proc)
+
+    assert proc.terminated is True
+    assert "before" in app._capture_finishing
+    assert calls == ["restore", "list"]
 
 
 def test_analysis_button_spec_before_report(monkeypatch) -> None:

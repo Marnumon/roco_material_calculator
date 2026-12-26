@@ -1,6 +1,7 @@
 """manifest 读写测试：用合成图片，验证 schema 封装与异常帧处理。"""
 
 import os
+import struct
 
 import cv2
 import numpy as np
@@ -74,3 +75,71 @@ def test_empty_round_is_incomplete(tmp_path) -> None:
 
 def test_read_missing_manifest_returns_empty(tmp_path) -> None:
     assert manifest.read_manifest(str(tmp_path)) == {}
+
+
+def test_finish_marker_roundtrip() -> None:
+    assert manifest.parse_finish_marker(
+        manifest.finish_marker("before", 1234)
+    ) == ("before", 1234)
+    assert manifest.parse_finish_marker(
+        manifest.finish_marker("after")
+    ) == ("after", None)
+    assert manifest.parse_finish_marker("普通日志") is None
+    assert manifest.parse_finish_marker(
+        "__capture_round_finished__:middle"
+    ) is None
+
+
+def test_png_size_fast_reads_complete_png(tmp_path) -> None:
+    directory = str(tmp_path / "before")
+    _make_frame(directory, 1, 80, 60)
+    path = os.path.join(directory, "frame_001.png")
+    assert manifest._png_size_fast(path) == (80, 60)
+    assert manifest._size_of(path) == (80, 60)
+
+
+def test_png_size_falls_back_when_iend_missing(tmp_path) -> None:
+    """头部看似合法但缺 IEND 的截断 PNG 不能走快速路径，仍按解码失败处理。"""
+    path = tmp_path / "frame_001.png"
+    header = (
+        b"\x89PNG\r\n\x1a\n"
+        + b"\x00\x00\x00\rIHDR"
+        + struct.pack(">II", 10, 20)
+    )
+    path.write_bytes(header + b"garbage")
+    assert manifest._png_size_fast(str(path)) is None
+    assert manifest._size_of(str(path)) == (0, 0)
+
+
+def test_finish_marker_roundtrip() -> None:
+    assert manifest.parse_finish_marker(
+        manifest.finish_marker("before", 1234)
+    ) == ("before", 1234)
+    assert manifest.parse_finish_marker(
+        manifest.finish_marker("after")
+    ) == ("after", None)
+    assert manifest.parse_finish_marker("普通日志") is None
+    assert manifest.parse_finish_marker(
+        "__capture_round_finished__:middle"
+    ) is None
+
+
+def test_png_size_fast_reads_complete_png(tmp_path) -> None:
+    directory = str(tmp_path / "before")
+    _make_frame(directory, 1, 80, 60)
+    path = os.path.join(directory, "frame_001.png")
+    assert manifest._png_size_fast(path) == (80, 60)
+    assert manifest._size_of(path) == (80, 60)
+
+
+def test_png_size_falls_back_when_iend_missing(tmp_path) -> None:
+    """头部看似合法但缺 IEND 的截断 PNG 不能走快速路径，仍按解码失败处理。"""
+    path = tmp_path / "frame_001.png"
+    header = (
+        b"\x89PNG\r\n\x1a\n"
+        + b"\x00\x00\x00\rIHDR"
+        + struct.pack(">II", 10, 20)
+    )
+    path.write_bytes(header + b"garbage")
+    assert manifest._png_size_fast(str(path)) is None
+    assert manifest._size_of(str(path)) == (0, 0)

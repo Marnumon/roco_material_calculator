@@ -133,3 +133,29 @@ def test_capture_done_token_roundtrip() -> None:
     assert desktop.is_capture_done(token) == task.PHASE_AFTER
     assert desktop.is_capture_done("普通日志") is None
     assert desktop.is_capture_done(desktop.DONE) is None
+
+
+def test_visible_capture_frames_limits_to_two() -> None:
+    frames = [f"frame_{i:03d}.png" for i in range(1, 6)]
+    assert desktop.visible_capture_frames(frames) == frames[:2]
+    assert desktop.visible_capture_frames(frames[:1]) == frames[:1]
+    assert desktop.visible_capture_frames([]) == []
+
+
+def test_capture_done_token_carries_pid() -> None:
+    token = desktop.capture_done_token(task.PHASE_BEFORE, 4321)
+    assert desktop.is_capture_done(token) == task.PHASE_BEFORE
+    assert token[2] == 4321
+
+
+def test_visible_capture_frames_limits_to_two() -> None:
+    frames = [f"frame_{i:03d}.png" for i in range(1, 6)]
+    assert desktop.visible_capture_frames(frames) == frames[:2]
+    assert desktop.visible_capture_frames(frames[:1]) == frames[:1]
+    assert desktop.visible_capture_frames([]) == []
+
+
+def test_capture_done_token_carries_pid() -> None:
+    token = desktop.capture_done_token(task.PHASE_BEFORE, 4321)
+    assert desktop.is_capture_done(token) == task.PHASE_BEFORE
+    assert token[2] == 4321

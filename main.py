@@ -19,7 +19,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import time
+import threading
 from datetime import datetime
 from typing import Any, Callable
 
@@ -87,6 +87,14 @@ def main(argv: list[str] | None = None) -> int:
     print()
 
     state: dict[str, Any] = {"finished": False}
+    finished_event = threading.Event()
+
+    def _announce_finished() -> None:
+        # 先唤醒主循环；桌面端（由环境变量标记）还会立刻收到结束标记，
+        # 不必等待本进程清理退出。
+        finished_event.set()
+        if os.environ.get(manifest.CAPTURE_FINISH_ENV) == "1":
+            print(manifest.finish_marker(args.phase, os.getpid()), flush=True)
 
     def _write_manifest() -> None:
         def _do_write() -> str | None:
@@ -97,7 +105,10 @@ def main(argv: list[str] | None = None) -> int:
                 print("[main] 清单写入失败，请检查目录权限")
             return path
 
-        finalize_once(state, _do_write)
+        try:
+            finalize_once(state, _do_write)
+        finally:
+            _announce_finished()
 
     listener, _session = capture.start_manual_capture_hotkey(
         directory=directory,
@@ -106,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         while not state["finished"]:
-            time.sleep(0.5)
+            finished_event.wait(0.1)
     except KeyboardInterrupt:
         print("\n[main] 提前退出，写入已截帧清单...")
         _session.finish()
