@@ -6,8 +6,6 @@
 
 产物（release/）：
     RocoMaterialCalculator-v<version>-win64.zip
-    RocoMaterialCalculator-v<version>-win64-setup.exe
-    SHA256SUMS.txt
 
 源代码目录中不产生需提交的产物：build/、dist/、release/ 均在 .gitignore 中。
 """
@@ -31,7 +29,6 @@ BUILD = ROOT / "build"
 DIST = ROOT / "dist"
 RELEASE = ROOT / "release"
 ZIP_NAME = f"{APP_NAME}-v{VERSION}-win64.zip"
-SETUP_NAME = f"{APP_NAME}-v{VERSION}-win64-setup.exe"
 
 # 明确不进入发布的开发/测试依赖（即使被某些钩子间接拉入也排除）。
 EXCLUDED_MODULES = [
@@ -276,47 +273,6 @@ def make_zip(app_dir: pathlib.Path) -> pathlib.Path:
     return zip_path
 
 
-def build_setup(zip_path: pathlib.Path) -> pathlib.Path:
-    payload_dir = BUILD / "setup"
-    shutil.rmtree(payload_dir, ignore_errors=True)
-    payload_dir.mkdir(parents=True)
-    payload_zip = payload_dir / "payload.zip"
-    shutil.copy2(zip_path, payload_zip)
-    out_dir = BUILD / "setup-dist"
-    shutil.rmtree(out_dir, ignore_errors=True)
-    run(
-        [
-            sys.executable,
-            "-m",
-            "PyInstaller",
-            "--noconfirm",
-            "--clean",
-            "--onefile",
-            "--windowed",
-            "--name",
-            SETUP_NAME,
-            "--distpath",
-            str(out_dir),
-            "--workpath",
-            str(BUILD / "pyinstaller-setup"),
-            "--specpath",
-            str(BUILD / "spec-setup"),
-            "--icon",
-            str(ROOT / "resources" / "app_icon.ico"),
-            "--add-data",
-            f"{payload_zip};payload",
-            "--exclude-module",
-            "pytest",
-            "--exclude-module",
-            "_pytest",
-            str(PACKAGING / "setup_app.py"),
-        ]
-    )
-    setup_out = RELEASE / SETUP_NAME
-    shutil.copy2(out_dir / SETUP_NAME, setup_out)
-    return setup_out
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="构建 RocoMaterialCalculator 发布包")
     parser.add_argument("--skip-tests", action="store_true", help="跳过构建前的全量 pytest")
@@ -336,16 +292,7 @@ def main() -> int:
 
     zip_path = make_zip(app_dir)
     print(f"\n已生成 {zip_path.relative_to(ROOT)}（{zip_path.stat().st_size / 1e6:.1f} MB）")
-    setup_path = build_setup(zip_path)
-    print(f"已生成 {setup_path.relative_to(ROOT)}（{setup_path.stat().st_size / 1e6:.1f} MB）")
 
-    sums = RELEASE / "SHA256SUMS.txt"
-    lines = [
-        f"{sha256_file(zip_path)}  {zip_path.name}",
-        f"{sha256_file(setup_path)}  {setup_path.name}",
-    ]
-    sums.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"已生成 {sums.relative_to(ROOT)}")
     return 0
 
 
