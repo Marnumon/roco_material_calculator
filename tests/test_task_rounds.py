@@ -58,3 +58,17 @@ def test_explicit_task_id_overrides(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(task, "CURRENT_TASK_PATH", str(tmp_path / "current.json"))
     assert task.resolve_task_id("after", explicit="chosen") == "chosen"
     assert task.read_current_task_id() == "chosen"
+
+
+def test_clear_current_task_id_removes_pointer(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(task, "CURRENT_TASK_PATH", str(tmp_path / "current.json"))
+    task.write_current_task_id("t1")
+
+    # 指定了不匹配的任务时不误清。
+    assert task.clear_current_task_id("t2") is False
+    assert task.read_current_task_id() == "t1"
+
+    assert task.clear_current_task_id("t1") is True
+    assert task.read_current_task_id() is None
+    # 文件已不存在再清视为成功。
+    assert task.clear_current_task_id("t1") is True

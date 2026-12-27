@@ -220,6 +220,18 @@ def test_delete_task_stops_its_capture_before_removing(monkeypatch) -> None:
         desktop, "stop_capture_process",
         lambda p, tid, ph: events.append(("stop", tid)) or True,
     )
+    monkeypatch.setattr(desktop.task, "read_current_task_id", lambda: "t1")
+    monkeypatch.setattr(
+        desktop.task,
+        "clear_current_task_id",
+        lambda expected=None: events.append(("clear_pointer", expected)) or True,
+    )
+    monkeypatch.setattr(desktop.task_meta, "load", lambda: {"t1": "备注", "t2": "保留"})
+    monkeypatch.setattr(
+        desktop.task_meta,
+        "save",
+        lambda notes: events.append(("save_notes", notes)) or True,
+    )
     app._selected_task_row = lambda: {"task_id": "t1", "name": "t1"}
     monkeypatch.setattr(
         desktop.DesktopApp,
@@ -232,8 +244,14 @@ def test_delete_task_stops_its_capture_before_removing(monkeypatch) -> None:
 
     app._delete_selected()
 
-    assert events == [("stop", "t1"), ("remove", "t1")]
+    assert events == [
+        ("stop", "t1"),
+        ("remove", "t1"),
+        ("clear_pointer", "t1"),
+        ("save_notes", {"t2": "保留"}),
+    ]
     assert app._capture_session is None
+    assert app.current_task is None
 
 
 def test_stop_capture_for_other_task_keeps_session(monkeypatch) -> None:

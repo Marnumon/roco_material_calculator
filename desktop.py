@@ -2639,7 +2639,8 @@ class DesktopApp:
         ):
             return
         self._stop_capture_for_task(task_id)
-        self._remove_task_dir(task_id)
+        if self._remove_task_dir(task_id):
+            self._forget_deleted_tasks({task_id})
         self._refresh_task_list()
         self._append_status(f"已删除任务 {task_id}")
 
@@ -2659,14 +2660,29 @@ class DesktopApp:
         if session is not None and session.get("task_id") in ids:
             self._stop_capture_for_task(session["task_id"])
         removed = 0
+        removed_ids: set[str] = set()
         for task_id in ids:
             if self._remove_task_dir(task_id):
                 removed += 1
-        if self.current_task in ids:
-            self.current_task = None
-            self.board = None
+                removed_ids.add(task_id)
+        self._forget_deleted_tasks(removed_ids)
         self._refresh_task_list()
         self._append_status(f"已删除 {removed} 个任务")
+
+    def _forget_deleted_tasks(self, task_ids: set[str]) -> None:
+        """删除任务成功后清理残留：当前任务指针、备注与内存状态。"""
+        if not task_ids:
+            return
+        current_id = task.read_current_task_id()
+        if current_id in task_ids:
+            task.clear_current_task_id(current_id)
+        notes = task_meta.load()
+        remaining = {key: value for key, value in notes.items() if key not in task_ids}
+        if remaining != notes:
+            task_meta.save(remaining)
+        if self.current_task in task_ids:
+            self.current_task = None
+            self.board = None
 
     @staticmethod
     def _remove_task_dir(task_id: str) -> bool:

@@ -79,6 +79,24 @@ def write_current_task_id(task_id: str) -> bool:
         return False
 
 
+def clear_current_task_id(expected: str | None = None) -> bool:
+    """清除当前任务指针；给定 expected 时仅当指针正指向它才清除。
+
+    指针文件不存在视为已清除；清除成功或无需清除返回 True，失败返回 False。
+    """
+    if not os.path.isfile(CURRENT_TASK_PATH):
+        return True
+    current = read_current_task_id()
+    if expected is not None and current != expected:
+        return False
+    try:
+        os.remove(CURRENT_TASK_PATH)
+        return True
+    except OSError as exc:
+        print(f"[task] 清除当前任务失败：{CURRENT_TASK_PATH}（{exc}）")
+        return False
+
+
 def resolve_task_id(
     phase: str,
     explicit: str | None = None,

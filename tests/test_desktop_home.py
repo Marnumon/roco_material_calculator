@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 
 import desktop
-from inventory import run_state, task
+from inventory import run_state, task, task_meta
 
 
 def _mark_analyzed(task_id: str) -> None:
@@ -225,6 +225,45 @@ def test_clear_confirmation_resets_status(tmp_path, monkeypatch) -> None:
 def test_clear_confirmation_without_state_is_noop(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(task, "TASKS_DIR", str(tmp_path))
     assert run_state.clear_confirmation("missing") is None
+
+
+def test_forget_deleted_tasks_clears_pointer_notes_and_current(tmp_path, monkeypatch) -> None:
+    """删除任务后清理当前任务指针、备注和内存中的当前任务状态。"""
+    monkeypatch.setattr(task, "CURRENT_TASK_PATH", str(tmp_path / "current_task.json"))
+    notes_path = str(tmp_path / "notes.json")
+    monkeypatch.setattr(task_meta, "default_path", lambda: notes_path)
+    task.write_current_task_id("t1")
+    task_meta.save({"t1": "任务一", "t2": "任务二"}, notes_path)
+    app = object.__new__(desktop.DesktopApp)
+    app.current_task = "t1"
+    app.board = {"rows": [{"material_id": "蜂窝", "confirmed": True}]}
+
+    app._forget_deleted_tasks({"t1"})
+
+    assert task.read_current_task_id() is None
+    assert task_meta.load(notes_path) == {"t2": "任务二"}
+    assert app.current_task is None
+    assert app.board is None
+
+
+def test_forget_deleted_tasks_keeps_unrelated_pointer_and_current(tmp_path, monkeypatch) -> None:
+    """删除非当前任务不误清指针、其他备注与当前看板。"""
+    monkeypatch.setattr(task, "CURRENT_TASK_PATH", str(tmp_path / "current_task.json"))
+    notes_path = str(tmp_path / "notes.json")
+    monkeypatch.setattr(task_meta, "default_path", lambda: notes_path)
+    task.write_current_task_id("t2")
+    task_meta.save({"t1": "任务一", "t2": "任务二"}, notes_path)
+    board = {"rows": [{"material_id": "蜂窝"}]}
+    app = object.__new__(desktop.DesktopApp)
+    app.current_task = "t2"
+    app.board = board
+
+    app._forget_deleted_tasks({"t1"})
+
+    assert task.read_current_task_id() == "t2"
+    assert task_meta.load(notes_path) == {"t2": "任务二"}
+    assert app.current_task == "t2"
+    assert app.board is board
 
 
 def test_remove_task_dir_rejects_illegal_id(tmp_path, monkeypatch) -> None:
