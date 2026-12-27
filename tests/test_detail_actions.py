@@ -13,11 +13,6 @@ def test_capture_button_label() -> None:
     assert desktop.capture_button_label(True) == "结束截图"
 
 
-def test_other_capture_phase() -> None:
-    assert desktop.other_capture_phase(task.PHASE_BEFORE) == task.PHASE_AFTER
-    assert desktop.other_capture_phase(task.PHASE_AFTER) == task.PHASE_BEFORE
-
-
 def test_stop_capture_process_terminates_and_writes_manifest(tmp_path, monkeypatch) -> None:
     """结束截图：终止运行中的子进程并补写该轮 manifest；已退出则不动。"""
     written: list[tuple[str, str]] = []
@@ -57,7 +52,7 @@ def test_stop_capture_process_terminates_and_writes_manifest(tmp_path, monkeypat
     assert written == [("t1", task.PHASE_BEFORE)]  # 已退出进程不补写
 
 
-def test_any_capture_running() -> None:
+def test_any_capture_running_and_task_filter() -> None:
     class FakeProc:
         def __init__(self, running: bool) -> None:
             self.running = running
@@ -66,16 +61,23 @@ def test_any_capture_running() -> None:
             return None if self.running else 0
 
     app = object.__new__(desktop.DesktopApp)
-    app.capture_procs = {
-        "before": FakeProc(False),
-        "after": FakeProc(True),
+    app._capture_session = {
+        "task_id": "t1",
+        "phase": task.PHASE_BEFORE,
+        "proc": FakeProc(True),
+        "pid": 101,
     }
     assert app._any_capture_running() is True
-    app._capture_finishing = {"after"}
+    assert app._capture_active_for("t1") is True
+    assert app._capture_active_for("t1", task.PHASE_BEFORE) is True
+    assert app._capture_active_for("t1", task.PHASE_AFTER) is False
+    assert app._capture_active_for("t2") is False
+    assert app._capture_active_for(None) is False
+
+    app._capture_session["proc"] = FakeProc(False)
     assert app._any_capture_running() is False
-    app._capture_finishing = set()
-    assert app._any_capture_running() is True
-    app.capture_procs["after"] = FakeProc(False)
+    assert app._capture_active_for("t1") is False
+    app._capture_session = None
     assert app._any_capture_running() is False
 
 
@@ -94,17 +96,59 @@ def test_on_capture_finished_early_terminates_and_restores() -> None:
 
     app = object.__new__(desktop.DesktopApp)
     proc = FakeProc()
+    session = {
+        "task_id": "t1",
+        "phase": task.PHASE_BEFORE,
+        "proc": proc,
+        "pid": 101,
+    }
     calls: list[str] = []
-    app.capture_procs = {"before": proc}
-    app._capture_finishing = set()
-    app.current_task = None
+    app._capture_session = session
+    app.current_task = "t1"
     app._restore_window = lambda: calls.append("restore")
     app._refresh_task_list = lambda: calls.append("list")
+    app._refresh_collect_area = lambda: calls.append("collect")
 
-    app._on_capture_finished_early("before", proc)
+    app._on_capture_finished_early(session)
 
     assert proc.terminated is True
-    assert "before" in app._capture_finishing
+    assert app._capture_session is None
+    assert calls == ["restore", "list", "collect"]
+    # 已清理的会话再次收到标记不重复刷新/恢复。
+    app._on_capture_finished_early(session)
+    assert calls == ["restore", "list", "collect"]
+
+
+def test_on_capture_finished_early_only_refreshes_owning_task() -> None:
+    """任务 1 的采集结束时不刷新当前正在查看的任务 2 界面。"""
+
+    class FakeProc:
+        def __init__(self) -> None:
+            self.running = True
+
+        def poll(self):
+            return None if self.running else 0
+
+        def terminate(self) -> None:
+            self.running = False
+
+    app = object.__new__(desktop.DesktopApp)
+    session = {
+        "task_id": "t1",
+        "phase": task.PHASE_AFTER,
+        "proc": FakeProc(),
+        "pid": 102,
+    }
+    calls: list[str] = []
+    app._capture_session = session
+    app.current_task = "t2"
+    app._restore_window = lambda: calls.append("restore")
+    app._refresh_task_list = lambda: calls.append("list")
+    app._refresh_collect_area = lambda: calls.append("collect")
+
+    app._on_capture_finished_early(session)
+
+    assert app._capture_session is None
     assert calls == ["restore", "list"]
 
 
@@ -153,6 +197,16 @@ def test_analysis_button_spec_requires_both_rounds_ready(monkeypatch) -> None:
     busy = desktop.analysis_button_spec("t1", busy=True)
     assert busy["text"] == "分析中"
     assert busy["enabled"] is False
+
+
+def test_analysis_button_spec_disabled_while_capturing(monkeypatch) -> None:
+    """当前任务正在采集（帧仍在写入）时分析按钮禁用。"""
+    monkeypatch.setattr(desktop, "phase_frames", lambda _tid, _ph: ["frame.png"])
+    monkeypatch.setattr(desktop, "has_report", lambda _tid: False)
+    assert desktop.analysis_button_spec("t1")["enabled"] is True
+    checking = desktop.analysis_button_spec("t1", capturing=True)
+    assert checking["text"] == "开始分析"
+    assert checking["enabled"] is False
 
 
 def test_candidate_material_ids_exclude_existing_and_follow_inventory_order() -> None:

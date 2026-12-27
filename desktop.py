@@ -441,9 +441,9 @@ def empty_backpack_button_state(has_frames: bool, declared: bool) -> tuple[str, 
 def stop_capture_process(proc: Any, task_id: str, phase: str) -> bool:
     """结束一个截图子进程并补写该轮 manifest。
 
-    UI 的「结束截图」按钮与阶段互斥都走这条路径：pynput 合成热键在 Windows 下
-    无法被子进程的 GlobalHotKeys 捕获，因此直接终止进程。每帧截图已逐张落盘，
-    进程退出后按目录实际帧重新生成 manifest（analyze 同样按目录扫描帧）。
+    桌面端「结束截图」按钮、删除任务与会话切换都走这条路径：pynput 合成热键在
+    Windows 下无法被子进程的 GlobalHotKeys 捕获，因此直接终止进程。每帧截图已
+    逐张落盘，进程退出后按目录实际帧重新生成 manifest（analyze 同样按目录扫描帧）。
     """
     if proc is None or proc.poll() is not None:
         return False
@@ -462,16 +462,16 @@ def stop_capture_process(proc: Any, task_id: str, phase: str) -> bool:
     return True
 
 
-def other_capture_phase(phase: str) -> str:
-    """返回另一采集阶段（用于开始截图前结束正在运行的另一阶段）。"""
-    return task.PHASE_AFTER if phase == task.PHASE_BEFORE else task.PHASE_BEFORE
-
-
-def analysis_button_spec(task_id: str, busy: bool = False) -> dict[str, Any]:
+def analysis_button_spec(
+    task_id: str,
+    busy: bool = False,
+    capturing: bool = False,
+) -> dict[str, Any]:
     """详情页分析按钮文案/可用性。
 
     未出报告为「开始分析」，已出报告为「重新分析」；后台分析运行时显示
-    「分析中」并禁用，完成后由 _poll 恢复为「重新分析」。
+    「分析中」并禁用，完成后由 _poll 恢复为「重新分析」。capturing 为真表示
+    该任务正在采集中（截图仍在写入），此时禁用分析，避免结果与截图不一致。
     """
     if busy:
         return {"text": "分析中", "enabled": False}
@@ -486,7 +486,7 @@ def analysis_button_spec(task_id: str, busy: bool = False) -> dict[str, Any]:
     reanalyze = has_report(task_id)
     return {
         "text": "重新分析" if reanalyze else "开始分析",
-        "enabled": before_ready and after_ready,
+        "enabled": before_ready and after_ready and not capturing,
     }
 
 
@@ -1224,6 +1224,7 @@ class DesktopApp:
         # 默认即最小尺寸，用户可自行拉大窗口。
         self.root.geometry("820x560")
         self.root.minsize(820, 560)
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self.output: "queue.Queue[Any]" = queue.Queue()
         self.busy = False
@@ -1243,9 +1244,10 @@ class DesktopApp:
         self.current_task: str | None = None
         self.board: dict[str, Any] | None = None
         self.proc: subprocess.Popen | None = None
-        self.capture_procs: dict[str, subprocess.Popen] = {}
-        # 已收到结束标记、正在等待子进程退出的阶段：界面按「已结束」呈现。
-        self._capture_finishing: set[str] = set()
+        # 当前采集会话（同一时刻全局最多一个）：{task_id, phase, proc, pid}。
+        # 采集子进程只属于启动它的任务与阶段，按钮状态、结束收尾与清单补写
+        # 都以会话记录为准，不再跟随界面当前查看的任务。
+        self._capture_session: dict[str, Any] | None = None
         self._capture_buttons: dict[str, Any] = {}
         self._page: str = "home"
 
@@ -1284,6 +1286,9 @@ class DesktopApp:
 
     # ---------- 页面切换 ----------
     def _show_home(self) -> None:
+        # 离开详情页即自动结束仍在进行的采集：避免窗口已在任务列表，
+        # 采集子进程却还占着全局热键往旧任务里写截图。
+        self._stop_capture_session(refresh=False)
         self._page = "home"
         self._refresh_task_list()
         self.page_home.tkraise()
@@ -1485,20 +1490,28 @@ class DesktopApp:
         for phase in (task.PHASE_BEFORE, task.PHASE_AFTER):
             self._refresh_capture_zone(phase)
             self._refresh_capture_button(phase)
-        spec = analysis_button_spec(self.current_task, self.busy)
+        self._refresh_analysis_button()
+
+    def _refresh_analysis_button(self) -> None:
+        """刷新分析按钮：当前任务采集中时禁用，避免边写截图边分析。"""
+        if not self.current_task or not hasattr(self, "analyze_btn"):
+            return
+        spec = analysis_button_spec(
+            self.current_task,
+            getattr(self, "busy", False),
+            capturing=self._capture_active_for(self.current_task),
+        )
         self.analyze_btn.configure(
             text=spec["text"],
             state=self.tk.NORMAL if spec["enabled"] else self.tk.DISABLED,
         )
 
     def _refresh_capture_button(self, phase: str) -> None:
-        """根据截图子进程是否运行，切换「开始截图 / 结束截图」。"""
+        """只有当前查看的任务+阶段正是活动采集会话时，才显示「结束截图」。"""
         button = self._capture_buttons.get(phase)
         if button is None:
             return
-        proc = self.capture_procs.get(phase)
-        finishing = phase in getattr(self, "_capture_finishing", set())
-        running = proc is not None and proc.poll() is None and not finishing
+        running = self._capture_active_for(self.current_task, phase)
         button.configure(text=capture_button_label(running))
 
     def _refresh_capture_zone(self, phase: str) -> None:
@@ -1576,58 +1589,119 @@ class DesktopApp:
         except Exception:
             pass
 
+    def _active_capture(self) -> dict[str, Any] | None:
+        """返回当前采集会话；没有则返回 None。"""
+        session = getattr(self, "_capture_session", None)
+        return session if isinstance(session, dict) else None
+
+    @staticmethod
+    def _session_is_running(
+        session: dict[str, Any] | None,
+        task_id: str | None = None,
+        phase: str | None = None,
+    ) -> bool:
+        """会话对应的子进程是否仍在运行；可按任务与阶段进一步筛选。"""
+        if not session:
+            return False
+        if task_id is not None and session.get("task_id") != task_id:
+            return False
+        if phase is not None and session.get("phase") != phase:
+            return False
+        proc = session.get("proc")
+        return proc is not None and proc.poll() is None
+
+    def _capture_active_for(self, task_id: str | None, phase: str | None = None) -> bool:
+        """指定任务（及阶段）是否正在采集中。"""
+        if not task_id:
+            return False
+        return self._session_is_running(
+            self._active_capture(), task_id=task_id, phase=phase
+        )
+
+    def _refresh_after_capture_change(self, task_id: str, phase: str) -> None:
+        """采集会话开始/结束后刷新界面：只刷新会话所属任务的采集区。"""
+        self._refresh_task_list()
+        if self.current_task == task_id:
+            self._refresh_collect_area()
+
     def _toggle_hotkey_capture(self, phase: str) -> None:
-        """截图按钮：未运行则开始，运行中则发送结束热键。"""
-        proc = self.capture_procs.get(phase)
-        finishing = phase in getattr(self, "_capture_finishing", set())
-        if proc is not None and proc.poll() is None and not finishing:
-            self._finish_hotkey_capture(phase)
+        """截图按钮：当前任务+阶段正在采集则结束，否则开始新采集。"""
+        if self._capture_active_for(self.current_task, phase):
+            self._finish_hotkey_capture()
             return
         self._start_hotkey_capture(phase)
 
-    def _finish_hotkey_capture(self, phase: str) -> None:
-        """结束截图：终止子进程并补写清单（合成热键无法触发子进程监听）。"""
-        if not self.current_task:
+    def _stop_capture_session(self, refresh: bool = True) -> bool:
+        """结束当前采集会话并补写清单；无会话返回 False。
+
+        refresh=False 用于返回主页/关闭窗口等即将切换界面或退出的场景，
+        由调用方自行刷新或不再刷新。
+        """
+        session = self._active_capture()
+        if session is None:
+            return False
+        task_id = session["task_id"]
+        phase = session["phase"]
+        if self._session_is_running(session):
+            stop_capture_process(session.get("proc"), task_id, phase)
+        if self._active_capture() is session:
+            self._capture_session = None
+        if refresh:
+            self._refresh_after_capture_change(task_id, phase)
+        return True
+
+    def _finish_hotkey_capture(self) -> None:
+        """结束当前采集会话：按会话所属任务/阶段终止子进程并补写清单。"""
+        self._stop_capture_session()
+
+    def _on_close(self) -> None:
+        """关闭窗口：先结束仍在运行的采集子进程并补写清单，再销毁窗口。"""
+        self._stop_capture_session(refresh=False)
+        self.root.destroy()
+
+    def _stop_capture_for_task(self, task_id: str) -> None:
+        """删除任务前结束属于它的采集会话，避免子进程继续写已删目录。"""
+        session = self._active_capture()
+        if session is None or session.get("task_id") != task_id:
             return
-        proc = self.capture_procs.get(phase)
-        if stop_capture_process(proc, self.current_task, phase):
-            # pump 线程会读到进程结束并投递 done token，统一在 _poll 里收尾刷新；
-            # 这里也立即刷新一次按钮，避免等待期间仍显示「结束截图」。
-            self._refresh_capture_button(phase)
+        if self._session_is_running(session):
+            stop_capture_process(session.get("proc"), task_id, session["phase"])
+        if self._active_capture() is session:
+            self._capture_session = None
 
     def _start_hotkey_capture(self, phase: str) -> None:
-        """启动快捷键截图子进程并自动最小化窗口；结束自动恢复并刷新。
+        """启动截图子进程并最小化窗口；会话绑定到启动时的任务与阶段。
 
-        同一时刻只允许一个采集阶段截图：开始本阶段前，若另一阶段仍在截图，
-        先结束它，避免两轮注册相同全局热键导致同一批图被双写到 BEFORE/AFTER。
+        全局同时只允许一个采集会话：若已有会话（无论属于哪个任务/阶段），
+        先按其自己的任务正常结束并补写清单，再为当前任务启动新会话，避免两个
+        子进程同时注册全局热键把同一次截图写入两处。
         """
-        if not self.current_task:
+        task_id = self.current_task
+        if not task_id:
             return
-        if has_report(self.current_task):
+        if has_report(task_id):
             return
-        # 阶段互斥：另一阶段在跑就先结束，避免同一次截图同时落入两轮。
-        other = other_capture_phase(phase)
-        other_proc = self.capture_procs.get(other)
-        if other_proc is not None and other_proc.poll() is None:
-            self._finish_hotkey_capture(other)
-        if phase in getattr(self, "capture_procs", {}):
-            proc = self.capture_procs[phase]
-            finishing = phase in getattr(self, "_capture_finishing", set())
-            if proc is not None and proc.poll() is None and not finishing:
-                return
+        if self._active_capture() is not None:
+            self._finish_hotkey_capture()
         kind = "capture_before" if phase == task.PHASE_BEFORE else "capture_after"
         try:
-            proc = start_process(kind, self.current_task)
+            proc = start_process(kind, task_id)
         except (OSError, ValueError):
             return
-        self.capture_procs[phase] = proc
-        getattr(self, "_capture_finishing", set()).discard(phase)
+        pid = getattr(proc, "pid", None)
+        self._capture_session = {
+            "task_id": task_id,
+            "phase": phase,
+            "proc": proc,
+            "pid": pid,
+        }
         self._refresh_capture_button(phase)
+        self._refresh_analysis_button()
         self._minimize_window()
         label = "采集前" if phase == task.PHASE_BEFORE else "采集后"
         threading.Thread(
             target=pump_process,
-            args=(proc, f"{label}截图", self.output, capture_done_token(phase, proc.pid)),
+            args=(proc, f"{label}截图", self.output, capture_done_token(phase, pid)),
             daemon=True,
         ).start()
 
@@ -1746,6 +1820,9 @@ class DesktopApp:
             )
 
         if not (ready(task.PHASE_BEFORE) and ready(task.PHASE_AFTER)):
+            return
+        if self._capture_active_for(self.current_task):
+            # 当前任务仍在采集中（截图还在写入），先结束截图再分析。
             return
         reanalyze = has_report(self.current_task)
         if reanalyze:
@@ -2460,34 +2537,24 @@ class DesktopApp:
         return
 
     def _any_capture_running(self) -> bool:
-        """是否还有截图子进程在运行（已收到结束标记的阶段除外）。"""
-        finishing = getattr(self, "_capture_finishing", set())
-        return any(
-            phase not in finishing and proc is not None and proc.poll() is None
-            for phase, proc in self.capture_procs.items()
-        )
+        """当前是否有采集子进程在运行。"""
+        return self._session_is_running(self._active_capture())
 
-    def _on_capture_finished_early(self, phase: str, proc: Any) -> None:
-        """收到子进程结束标记：立刻刷新缩略图并恢复窗口。
+    def _on_capture_finished_early(self, session: dict[str, Any]) -> None:
+        """收到子进程结束标记：立刻清理会话、刷新缩略图并恢复窗口。
 
         子进程写完 manifest 后会立即输出标记；桌面端不等它完成退出清理就
         刷新界面并主动结束残留进程，避免打包环境下退出耗时造成几秒延迟。
         """
-        finishing = getattr(self, "_capture_finishing", None)
-        if finishing is None:
-            finishing = self._capture_finishing = set()
-        if phase in finishing:
+        if self._active_capture() is not session:
             return
-        finishing.add(phase)
+        proc = session.get("proc")
         if proc is not None and proc.poll() is None:
             with contextlib.suppress(OSError):
                 proc.terminate()
-        if not self._any_capture_running():
-            self._restore_window()
-        if self.current_task:
-            self._refresh_capture_zone(phase)
-            self._refresh_collect_area()
-        self._refresh_task_list()
+        self._capture_session = None
+        self._restore_window()
+        self._refresh_after_capture_change(session["task_id"], session["phase"])
 
     def _poll(self) -> None:
         while True:
@@ -2497,36 +2564,25 @@ class DesktopApp:
                 break
             capture_phase = is_capture_done(item)
             if capture_phase is not None:
+                session = self._active_capture()
                 token_pid = (
                     item[2]
                     if isinstance(item, tuple) and len(item) >= 3
                     else None
                 )
-                proc = self.capture_procs.get(capture_phase)
-                if token_pid is not None and (
-                    proc is None or getattr(proc, "pid", None) != token_pid
+                if (
+                    session is None
+                    or session.get("phase") != capture_phase
+                    or (token_pid is not None and session.get("pid") != token_pid)
                 ):
-                    # 同阶段旧进程的延迟结束消息：不能影响新一轮截图状态。
+                    # 旧会话/旧进程延迟投递的结束消息：不影响当前会话。
                     continue
-                finishing = getattr(self, "_capture_finishing", set())
-                marked = capture_phase in finishing
-                finishing.discard(capture_phase)
-                self.capture_procs.pop(capture_phase, None)
-                if marked:
-                    # 收到结束标记时界面已经刷新并恢复过窗口，这里只收尾按钮。
-                    self._refresh_capture_button(capture_phase)
-                    if self.current_task:
-                        self._refresh_collect_area()
-                else:
-                    # 按钮结束/异常退出等未走结束标记的兜底路径。
-                    # 仅在没有任何截图进程运行时才恢复窗口；否则阶段互斥结束旧轮的
-                    # 延迟 done token 会把刚启动的新一轮截图窗口恢复出来遮挡游戏。
-                    if not self._any_capture_running():
-                        self._restore_window()
-                    if self.current_task:
-                        self._refresh_capture_zone(capture_phase)
-                        self._refresh_collect_area()
-                    self._refresh_task_list()
+                task_id = session["task_id"]
+                self._capture_session = None
+                # 没有结束标记的收尾路径（进程异常退出等）；正常热键结束已由
+                # 结束标记提前刷新，按钮结束则已清掉会话，迟到 token 不会走到这里。
+                self._restore_window()
+                self._refresh_after_capture_change(task_id, capture_phase)
                 label = "采集前" if capture_phase == task.PHASE_BEFORE else "采集后"
                 self._append_status(f"{label}截图采集已结束")
                 continue
@@ -2534,11 +2590,12 @@ class DesktopApp:
                 parsed = manifest.parse_finish_marker(item)
                 if parsed is not None:
                     finish_phase, finish_pid = parsed
-                    proc = self.capture_procs.get(finish_phase)
-                    if proc is not None and (
-                        finish_pid is None or getattr(proc, "pid", None) == finish_pid
-                    ):
-                        self._on_capture_finished_early(finish_phase, proc)
+                    session = self._active_capture()
+                    if session is None or session.get("phase") != finish_phase:
+                        continue
+                    if finish_pid is not None and session.get("pid") != finish_pid:
+                        continue
+                    self._on_capture_finished_early(session)
                     continue
             if item is DONE:
                 self.proc = None
@@ -2591,6 +2648,7 @@ class DesktopApp:
             f"确认彻底删除任务「{row['name']}」（{task_id}）？\n目录下的截图与分析结果会永久删除，不可恢复。",
         ):
             return
+        self._stop_capture_for_task(task_id)
         self._remove_task_dir(task_id)
         self._refresh_task_list()
         self._append_status(f"已删除任务 {task_id}")
@@ -2607,6 +2665,9 @@ class DesktopApp:
             f"确认彻底删除全部 {len(ids)} 个任务？\n所有截图与分析结果都会永久删除，不可恢复。",
         ):
             return
+        session = self._active_capture()
+        if session is not None and session.get("task_id") in ids:
+            self._stop_capture_for_task(session["task_id"])
         removed = 0
         for task_id in ids:
             if self._remove_task_dir(task_id):
