@@ -206,10 +206,20 @@ def validate_app(app_dir: pathlib.Path) -> None:
     ):
         if not required.exists():
             errors.append(f"缺少必要项：{required}")
-    templates = list((app_dir / "resources" / "templates").glob("*.png"))
-    icons = list((app_dir / "resources" / "material_icons").glob("*.png"))
-    if len(templates) != 41 or len(icons) != 41:
-        errors.append(f"资源不完整：templates={len(templates)} material_icons={len(icons)}")
+    for subdir, label in (
+        ("templates", "模板资源"),
+        ("material_icons", "材料图标"),
+    ):
+        source_dir = ROOT / "resources" / subdir
+        built_dir = app_dir / "resources" / subdir
+        expected = {p.name for p in source_dir.glob("*.png")} if source_dir.is_dir() else set()
+        built = {p.name for p in built_dir.glob("*.png")} if built_dir.is_dir() else set()
+        if not expected:
+            errors.append(f"源{label}为空或缺失：{source_dir}")
+        elif built != expected:
+            missing = sorted(expected - built)[:5]
+            extra = sorted(built - expected)[:5]
+            errors.append(f"{label}与源目录不一致：缺少 {missing}，多余 {extra}")
     for forbidden in ("data", "tests", "pytest.ini", ".workbuddy", ".idea"):
         if (app_dir / forbidden).exists():
             errors.append(f"发布目录不应包含：{forbidden}")

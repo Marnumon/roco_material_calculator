@@ -19,36 +19,28 @@ def _mark_analyzed(task_id: str) -> None:
 def test_infer_task_status_requires_materials_all_confirmed() -> None:
     # 三项证据齐全 + 材料全部已确认 -> 完成。
     assert desktop.infer_task_status(
-        None, True, True, True, materials_all_confirmed=True
+        True, True, True, materials_all_confirmed=True
     ) == desktop.STATUS_DONE
     # 三项证据齐全但仍有材料待确认 -> 进行中。
     assert desktop.infer_task_status(
-        None, True, True, True, materials_all_confirmed=False
+        True, True, True, materials_all_confirmed=False
     ) == desktop.STATUS_RUNNING
-    # 历史 confirmed_at / done 状态不再参与判定，历史任务按材料状态重判。
-    old_state = {"status": "done", "confirmed_at": "2026-12-13T14:00:00"}
-    assert desktop.infer_task_status(
-        old_state, True, True, True, materials_all_confirmed=False
-    ) == desktop.STATUS_RUNNING
-    assert desktop.infer_task_status(
-        old_state, True, True, True, materials_all_confirmed=True
-    ) == desktop.STATUS_DONE
     # 必须两轮都就绪（有截图或声明空背包）+ 有报告 + 材料全确认才完成。
     # 单侧就绪不再自动放行：另一侧需显式声明空背包才算就绪。
     assert desktop.infer_task_status(
-        None, False, True, True, materials_all_confirmed=True
+        False, True, True, materials_all_confirmed=True
     ) == desktop.STATUS_RUNNING
     assert desktop.infer_task_status(
-        None, True, False, True, materials_all_confirmed=True
+        True, False, True, materials_all_confirmed=True
     ) == desktop.STATUS_RUNNING
     # 没报告、或两轮都没就绪，都不能判完成。
     assert desktop.infer_task_status(
-        None, True, True, False, materials_all_confirmed=True
+        True, True, False, materials_all_confirmed=True
     ) == desktop.STATUS_RUNNING
     assert desktop.infer_task_status(
-        None, False, False, True, materials_all_confirmed=True
+        False, False, True, materials_all_confirmed=True
     ) == desktop.STATUS_RUNNING
-    assert desktop.infer_task_status(None, False, False, False) == desktop.STATUS_RUNNING
+    assert desktop.infer_task_status(False, False, False) == desktop.STATUS_RUNNING
 
 
 def test_board_all_confirmed_requires_every_row() -> None:
@@ -214,7 +206,7 @@ def test_build_command_rejects_unknown_kind() -> None:
 
 def test_clear_confirmation_resets_status(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(task, "TASKS_DIR", str(tmp_path))
-    run_state.set_status("t1", run_state.STATUS_DONE, "已完成")
+    run_state.set_status("t1", "done", "已完成")
     run_state.clear_confirmation("t1")
     state = run_state.load("t1")
     assert state is not None

@@ -36,9 +36,9 @@ def test_corrupt_or_missing_flag_treated_as_undeclared(tmp_path, monkeypatch) ->
 
 def test_empty_backpack_button_state() -> None:
     # 未声明 -> 可点击的「背包为空」。
-    assert desktop.empty_backpack_button_state(False, False) == ("背包为空", False)
+    assert desktop.empty_backpack_button_state(False) == ("背包为空", False)
     # 已声明 -> 禁用的「背包已空」。
-    assert desktop.empty_backpack_button_state(False, True) == ("背包已空", True)
+    assert desktop.empty_backpack_button_state(True) == ("背包已空", True)
 
 
 def test_build_task_rows_ready_when_declared_empty(tmp_path, monkeypatch) -> None:

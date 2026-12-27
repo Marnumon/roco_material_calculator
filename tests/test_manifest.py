@@ -60,7 +60,7 @@ def test_bad_frame_marks_round_needs_review(tmp_path) -> None:
     with open(broken, "wb") as handle:
         handle.write(b"not a png")
 
-    round_data = manifest.build_capture_round("task-001", "after", directory)
+    round_data = manifest.build_capture_round("after", directory)
     assert round_data.status == "needs_review"
     assert round_data.screenshots[1].width == 0
 
@@ -68,7 +68,7 @@ def test_bad_frame_marks_round_needs_review(tmp_path) -> None:
 def test_empty_round_is_incomplete(tmp_path) -> None:
     directory = str(tmp_path / "empty")
     os.makedirs(directory, exist_ok=True)
-    round_data = manifest.build_capture_round("task-001", "before", directory)
+    round_data = manifest.build_capture_round("before", directory)
     assert round_data.status == "incomplete"
     assert round_data.screenshots == []
 

@@ -28,10 +28,10 @@ def test_initial_set_and_load_state(isolated_tasks) -> None:
     assert loaded["status"] == run_state.STATUS_ANALYZING
     assert loaded["message"] == "分析中"
 
-    run_state.set_status("t1", run_state.STATUS_DONE, "完成", marker="ok")
+    run_state.set_status("t1", run_state.STATUS_ANALYZING, "分析中", marker="ok")
     updated = run_state.load("t1")
     assert updated is not None
-    assert updated["status"] == run_state.STATUS_DONE
+    assert updated["status"] == run_state.STATUS_ANALYZING
     assert updated["marker"] == "ok"
     assert "resume_count" not in updated
     assert "heartbeat_at" not in updated

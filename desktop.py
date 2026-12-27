@@ -224,7 +224,6 @@ def board_all_confirmed(board: dict[str, Any] | None) -> bool:
 
 
 def infer_task_status(
-    state: dict[str, Any] | None,
     before_ready: bool,
     after_ready: bool,
     has_report: bool,
@@ -233,8 +232,7 @@ def infer_task_status(
     """面板只有两态：完成 / 进行中。
 
     「完成」要求：BEFORE 与 AFTER 两轮都就绪（有截图，或用户显式声明该轮
-    背包为空）、已生成分析报告，且材料全部「已确认」。历史 confirmed_at
-    不再参与判定；state 参数仅为保持调用签名保留。缺任何一项（含采集/
+    背包为空）、已生成分析报告，且材料全部「已确认」。缺任何一项（含采集/
     分析中途、失败、有待确认材料）都是「进行中」。
 
     注意参数名是「就绪」而非「有截图」：空背包声明也是合法的就绪方式，
@@ -294,7 +292,7 @@ def build_task_rows(
         # 材料全部「已确认」即可判完成；有报告但没有看板数据时视为未确认。
         board = load_board_for(task_id) if has_report else None
         status = infer_task_status(
-            state, before_ready, after_ready, has_report, board_all_confirmed(board)
+            before_ready, after_ready, has_report, board_all_confirmed(board)
         )
         delta = summary.get("net_delta")
         rows.append(
@@ -434,12 +432,11 @@ def capture_button_label(running: bool) -> str:
     return "结束截图" if running else "开始截图"
 
 
-def empty_backpack_button_state(has_frames: bool, declared: bool) -> tuple[str, bool]:
-    """「背包为空」按钮文案与是否禁用。
+def empty_backpack_button_state(declared: bool) -> tuple[str, bool]:
+    """「背包为空」按钮文案与是否禁用（仅在无截图时调用）。
 
-    - 有截图：缩略图会占据该区域，按钮不渲染（返回值仅用于逻辑完整性）。
-    - 无截图且已声明：显示「背包已空」，禁用，不可再次点击。
-    - 无截图未声明：显示「背包为空」，可点击声明。
+    - 已声明：显示「背包已空」，禁用，不可再次点击。
+    - 未声明：显示「背包为空」，可点击声明。
     """
     if declared:
         return "背包已空", True
@@ -1528,7 +1525,7 @@ class DesktopApp:
         else:
             # 无截图：显示「背包为空 / 背包已空」按钮，二者互斥占据缩略图区。
             declared = empty_backpack.is_declared(self.current_task, phase)
-            text, disabled = empty_backpack_button_state(False, declared)
+            text, disabled = empty_backpack_button_state(declared)
             self.ttk.Button(
                 container,
                 text=text,
@@ -1612,7 +1609,7 @@ class DesktopApp:
             self._active_capture(), task_id=task_id, phase=phase
         )
 
-    def _refresh_after_capture_change(self, task_id: str, phase: str) -> None:
+    def _refresh_after_capture_change(self, task_id: str) -> None:
         """采集会话开始/结束后刷新界面：只刷新会话所属任务的采集区。"""
         self._refresh_task_list()
         if self.current_task == task_id:
@@ -1641,7 +1638,7 @@ class DesktopApp:
         if self._active_capture() is session:
             self._capture_session = None
         if refresh:
-            self._refresh_after_capture_change(task_id, phase)
+            self._refresh_after_capture_change(task_id)
         return True
 
     def _finish_hotkey_capture(self) -> None:
@@ -2521,11 +2518,6 @@ class DesktopApp:
         if self._page == "detail":
             self._refresh_collect_area()
 
-    @staticmethod
-    def _append_status(text: str) -> None:
-        """保留调用点以维持子进程输出的处理流程，但不再展示状态文本。"""
-        return
-
     def _any_capture_running(self) -> bool:
         """当前是否有采集子进程在运行。"""
         return self._session_is_running(self._active_capture())
@@ -2544,7 +2536,7 @@ class DesktopApp:
                 proc.terminate()
         self._capture_session = None
         self._restore_window()
-        self._refresh_after_capture_change(session["task_id"], session["phase"])
+        self._refresh_after_capture_change(session["task_id"])
 
     def _poll(self) -> None:
         while True:
@@ -2572,9 +2564,7 @@ class DesktopApp:
                 # 没有结束标记的收尾路径（进程异常退出等）；正常热键结束已由
                 # 结束标记提前刷新，按钮结束则已清掉会话，迟到 token 不会走到这里。
                 self._restore_window()
-                self._refresh_after_capture_change(task_id, capture_phase)
-                label = "采集前" if capture_phase == task.PHASE_BEFORE else "采集后"
-                self._append_status(f"{label}截图采集已结束")
+                self._refresh_after_capture_change(task_id)
                 continue
             if isinstance(item, str):
                 parsed = manifest.parse_finish_marker(item)
@@ -2597,7 +2587,6 @@ class DesktopApp:
                     self._refresh_collect_area()
                     self._refresh_board()
                 continue
-            self._append_status(str(item))
         self.root.after(50, self._poll)
 
     def _new_task(self) -> None:
@@ -2606,21 +2595,17 @@ class DesktopApp:
         self.current_task = task_id
         self._refresh_task_list()
         self._show_detail(task_id)
-        self._append_status(f"已创建任务 {task_id}，请提交采集前/采集后截图")
 
     def _run_kind(self, label: str, kind: str, task_id: str | None = None) -> None:
         """启动一个长任务子进程；同一时刻只允许一个。"""
         if self.proc is not None and self.proc.poll() is None:
-            self._append_status("已有任务在运行，请等待其完成")
             return
         try:
             proc = start_process(kind, task_id)
-        except (OSError, ValueError) as exc:
-            self._append_status(f"启动失败：{exc}")
+        except (OSError, ValueError):
             return
         self.proc = proc
         self._set_busy(True)
-        self._append_status(f"正在执行：{label}（PID {proc.pid}）")
         threading.Thread(
             target=pump_process, args=(proc, label, self.output), daemon=True
         ).start()
@@ -2642,7 +2627,6 @@ class DesktopApp:
         if self._remove_task_dir(task_id):
             self._forget_deleted_tasks({task_id})
         self._refresh_task_list()
-        self._append_status(f"已删除任务 {task_id}")
 
     def _delete_all(self) -> None:
         """彻底删除全部任务目录，需二次确认。"""
@@ -2667,7 +2651,6 @@ class DesktopApp:
                 removed_ids.add(task_id)
         self._forget_deleted_tasks(removed_ids)
         self._refresh_task_list()
-        self._append_status(f"已删除 {removed} 个任务")
 
     def _forget_deleted_tasks(self, task_ids: set[str]) -> None:
         """删除任务成功后清理残留：当前任务指针、备注与内存状态。"""

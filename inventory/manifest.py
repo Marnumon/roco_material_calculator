@@ -124,7 +124,6 @@ def scan_frames(directory: str) -> list[str]:
 
 
 def build_capture_round(
-    task_id: str,
     phase: str,
     directory: str,
 ) -> CaptureRound:
@@ -155,7 +154,7 @@ def build_capture_round(
 
 def write_manifest(task_id: str, phase: str, directory: str) -> str | None:
     """写 manifest.json，返回路径；失败返回 None。"""
-    round_data = build_capture_round(task_id, phase, directory)
+    round_data = build_capture_round(phase, directory)
     payload = envelope("capture_round", round_data)
     payload["task_id"] = task_id
     path = os.path.join(directory, MANIFEST_NAME)

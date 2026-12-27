@@ -21,8 +21,6 @@ STATE_VERSION = 1
 
 STATUS_WAITING_BEFORE = "waiting_before"
 STATUS_ANALYZING = "analyzing"
-STATUS_DONE = "done"
-STATUS_FAILED = "failed"
 
 
 def _now() -> str:

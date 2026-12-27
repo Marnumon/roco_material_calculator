@@ -69,7 +69,6 @@ def _make_app(current_task: str | None = "t2") -> desktop.DesktopApp:
     app._refresh_collect_area = lambda: app.calls.append("collect")
     app._minimize_window = lambda: app.calls.append("minimize")
     app._restore_window = lambda: app.calls.append("restore")
-    app._append_status = lambda _text: None
     return app
 
 
