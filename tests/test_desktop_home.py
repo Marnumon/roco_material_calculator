@@ -229,3 +229,72 @@ def test_remove_task_dir_deletes_real_dir(tmp_path, monkeypatch) -> None:
     (d / "frame_001.png").write_bytes(b"x")
     assert desktop.DesktopApp._remove_task_dir("t1") is True
     assert not d.exists()
+
+
+def test_task_folder_path_returns_existing_directory_only(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(task, "TASKS_DIR", str(tmp_path))
+    folder = tmp_path / "20261227_000000"
+    folder.mkdir()
+    assert desktop.task_folder_path("20261227_000000") == str(folder)
+    assert desktop.task_folder_path("missing_task") is None
+    assert desktop.task_folder_path("../escape") is None
+
+
+def test_open_task_folder_calls_system_file_manager(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(task, "TASKS_DIR", str(tmp_path))
+    folder = tmp_path / "t_open"
+    folder.mkdir()
+    calls: list[str] = []
+    monkeypatch.setattr(desktop.os, "name", "nt")
+    monkeypatch.setattr(desktop.os, "startfile", lambda path: calls.append(path), raising=False)
+    assert desktop.open_task_folder("t_open") is True
+    assert calls == [str(folder)]
+    assert desktop.open_task_folder("missing_task") is False
+    assert calls == [str(folder)]
+
+
+def test_open_folder_button_disabled_without_selection() -> None:
+    class FakeWidget:
+        def __init__(self) -> None:
+            self.state = "normal"
+
+        def configure(self, **kwargs) -> None:
+            if "state" in kwargs:
+                self.state = kwargs["state"]
+
+    class FakeTree:
+        def __init__(self, selection: tuple[str, ...] = ()) -> None:
+            self._selection = selection
+
+        def selection(self) -> tuple[str, ...]:
+            return self._selection
+
+    app = object.__new__(desktop.DesktopApp)
+    app.tk = type("TkConst", (), {"NORMAL": "normal", "DISABLED": "disabled"})()
+    app.busy = False
+    app._task_rows = {"t1": {"task_id": "t1"}}
+    app.task_tree = FakeTree()
+    app.view_btn = FakeWidget()
+    app.open_folder_btn = FakeWidget()
+    app.delete_btn_home = FakeWidget()
+    app.delete_all_btn = FakeWidget()
+
+    app._update_home_buttons()
+    assert app.open_folder_btn.state == "disabled"
+    app.task_tree = FakeTree(("t1",))
+    app._update_home_buttons()
+    assert app.open_folder_btn.state == "normal"
+
+
+def test_open_selected_folder_uses_selected_task(monkeypatch) -> None:
+    app = object.__new__(desktop.DesktopApp)
+    opened: list[str] = []
+    monkeypatch.setattr(
+        desktop, "open_task_folder", lambda task_id: opened.append(task_id) or True
+    )
+    app._selected_task_row = lambda: None
+    app._open_selected_folder()
+    assert opened == []
+    app._selected_task_row = lambda: {"task_id": "t_selected"}
+    app._open_selected_folder()
+    assert opened == ["t_selected"]

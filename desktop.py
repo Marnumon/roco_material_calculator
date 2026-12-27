@@ -525,6 +525,31 @@ def create_new_task(now: Any = None) -> str:
     return task_id
 
 
+def task_folder_path(task_id: str) -> str | None:
+    """任务目录（data/tasks/<task_id>）存在时返回路径，否则返回 None。"""
+    if not task.is_valid_task_id(task_id):
+        return None
+    directory = task.task_directory(task_id)
+    return directory if os.path.isdir(directory) else None
+
+
+def open_task_folder(task_id: str) -> bool:
+    """用系统文件管理器打开任务目录；目录不存在或启动失败返回 False。"""
+    directory = task_folder_path(task_id)
+    if directory is None:
+        return False
+    path = os.path.abspath(directory)
+    try:
+        if os.name == "nt":
+            os.startfile(path)  # type: ignore[attr-defined]
+        else:
+            subprocess.Popen(["xdg-open", path])
+        return True
+    except OSError as exc:
+        print(f"[desktop] 打开任务文件夹失败：{path}（{exc}）")
+        return False
+
+
 def phase_frames(task_id: str, phase: str) -> list[str]:
     """列出某轮已提交的截图帧（按编号排序）。"""
     try:
@@ -1298,10 +1323,14 @@ class DesktopApp:
         self.view_btn.grid(row=0, column=0, padx=(0, 4))
         self.new_btn = ttk.Button(bar, text="新建任务", command=self._new_task)
         self.new_btn.grid(row=0, column=1, padx=4)
+        self.open_folder_btn = ttk.Button(
+            bar, text="打开文件夹", command=self._open_selected_folder, state="disabled"
+        )
+        self.open_folder_btn.grid(row=0, column=2, padx=4)
         self.delete_btn_home = ttk.Button(bar, text="删除任务", command=self._delete_selected, state="disabled")
-        self.delete_btn_home.grid(row=0, column=2, padx=4)
+        self.delete_btn_home.grid(row=0, column=3, padx=4)
         self.delete_all_btn = ttk.Button(bar, text="删除全部", command=self._delete_all)
-        self.delete_all_btn.grid(row=0, column=3, padx=4)
+        self.delete_all_btn.grid(row=0, column=4, padx=4)
 
         # 任务列表表格
         frame = ttk.Frame(page, padding=(14, 0, 12, 4))
@@ -1936,6 +1965,7 @@ class DesktopApp:
         row = self._selected_task_row()
         busy = self.busy
         self.view_btn.configure(state=self.tk.NORMAL if row and not busy else self.tk.DISABLED)
+        self.open_folder_btn.configure(state=self.tk.NORMAL if row else self.tk.DISABLED)
         self.delete_btn_home.configure(state=self.tk.NORMAL if row and not busy else self.tk.DISABLED)
         self.delete_all_btn.configure(state=self.tk.NORMAL if not busy else self.tk.DISABLED)
 
@@ -1943,6 +1973,13 @@ class DesktopApp:
         row = self._selected_task_row()
         if row:
             self._show_detail(row["task_id"])
+
+    def _open_selected_folder(self) -> None:
+        """打开选中任务在 data/tasks/ 下的任务文件夹。"""
+        row = self._selected_task_row()
+        if not row:
+            return
+        open_task_folder(row["task_id"])
 
     # ---------- 主页单元格双击：改备注（任务名为原始 task_id，不可编辑） ----------
     def _on_home_cell_double(self, event: Any) -> None:
