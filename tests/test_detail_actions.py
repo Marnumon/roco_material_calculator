@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import os
-
 import desktop
-from inventory import corrections, task
+from inventory import task
 
 
 def test_capture_button_label() -> None:
@@ -216,26 +214,22 @@ def test_candidate_material_ids_exclude_existing_and_follow_inventory_order() ->
     assert candidates == ["向阳花", "喵喵草"]
 
 
-def test_clear_old_corrections_keeps_raw_evidence(tmp_path, monkeypatch) -> None:
-    """重新分析清掉旧修正，但原始识别证据文件不被改动。"""
-    analysis_dir = str(tmp_path / "analysis")
-    os.makedirs(analysis_dir, exist_ok=True)
+def test_start_reanalysis_does_not_clear_before_subprocess(monkeypatch) -> None:
+    """重新分析不在子进程启动前清理状态，由分析成功落盘后统一清理。"""
+    app = object.__new__(desktop.DesktopApp)
+    app.current_task = "t1"
+    app._capture_session = None
+    app.busy = False
+    runs: list[tuple[str, str, str | None]] = []
+    app._run_kind = lambda label, kind, tid=None: runs.append((label, kind, tid))
+    monkeypatch.setattr(desktop, "phase_frames", lambda _tid, _ph: ["frame.png"])
+    monkeypatch.setattr(desktop, "has_report", lambda _tid: True)
     monkeypatch.setattr(
-        desktop, "paths_for_task", lambda _tid: {"analysis_dir": analysis_dir}
+        desktop.run_state,
+        "clear_confirmation",
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("不应在启动前清理")),
     )
-    assert corrections.save_corrections(
-        "t1",
-        analysis_dir,
-        [{"type": "set_material", "phase": "after", "material_id": "向阳花", "quantity": 7}],
-    )
-    assert len(corrections.load_corrections(analysis_dir)["payload"]["corrections"]) == 1
 
-    raw_path = os.path.join(analysis_dir, "before_snapshot.json")
-    raw_bytes = b'{"schema_version":1,"kind":"raw","payload":{}}'
-    with open(raw_path, "wb") as handle:
-        handle.write(raw_bytes)
+    app._start_analysis()
 
-    assert desktop.clear_old_corrections("t1") is True
-    assert corrections.load_corrections(analysis_dir)["payload"]["corrections"] == []
-    with open(raw_path, "rb") as handle:
-        assert handle.read() == raw_bytes
+    assert runs == [("重新分析", "analyze", "t1")]

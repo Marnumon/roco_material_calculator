@@ -57,7 +57,12 @@ def test_board_all_confirmed_requires_every_row() -> None:
     assert desktop.board_all_confirmed(
         {"rows": [ok, {"kind": "unmatched", "status": "needs_review", "confirmed": False}]}
     ) is False
-    assert desktop.board_all_confirmed({"rows": []}) is False
+    # 有效零行报告（前后完全一致）：视为已确认完成；
+    # 无看板数据、结构缺失或分析不完整（缺口不能当 0）都不算。
+    assert desktop.board_all_confirmed({"rows": []}) is True
+    assert desktop.board_all_confirmed({"rows": [], "completeness": "complete"}) is True
+    assert desktop.board_all_confirmed({"rows": [], "completeness": "incomplete"}) is False
+    assert desktop.board_all_confirmed({}) is False
     assert desktop.board_all_confirmed(None) is False
 
 
@@ -99,9 +104,17 @@ def test_build_task_rows_completes_when_all_materials_confirmed(tmp_path, monkey
     )
     assert rows[0]["status"] == desktop.STATUS_RUNNING
 
-    # 空看板不应该凭空判完成。
+    # 零行报告（前后完全一致）直接视为已确认完成。
     rows = desktop.build_task_rows(
         str(tmp_path), board_loader=lambda _tid: {"rows": []}, **kwargs
+    )
+    assert rows[0]["status"] == desktop.STATUS_DONE
+
+    # 因缺口/失败而不完整的零行结果不能误判完成。
+    rows = desktop.build_task_rows(
+        str(tmp_path),
+        board_loader=lambda _tid: {"rows": [], "completeness": "incomplete"},
+        **kwargs,
     )
     assert rows[0]["status"] == desktop.STATUS_RUNNING
 

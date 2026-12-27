@@ -21,7 +21,7 @@ import argparse
 import os
 import sys
 
-from inventory import empty_backpack, manifest, task
+from inventory import corrections, empty_backpack, manifest, material_confirmations, run_state, task
 from inventory.pipeline import RoundAnalysis, analyze_round
 from models.schema import ComparisonResult
 from modules import storage
@@ -155,6 +155,21 @@ def _print_comparison(result: ComparisonResult) -> None:
         print(f"[差值] {result.failure_reason}")
 
 
+def _clear_previous_review(task_id: str, analysis_dir: str) -> bool:
+    """新分析结果落盘后清空上一轮的修正与确认。
+
+    放在快照/差值成功写入之后、生成 report_data 之前：子进程启动失败或
+    分析中途失败时，旧报告、旧修正与旧确认保持原样；新结果生成时也不会
+    把上一轮修正套到本轮识别结果上。只清用户操作记录，不动快照/差值与截图。
+    """
+    if corrections.save_corrections(task_id, analysis_dir, []) is None:
+        print("[analyze] 清空旧修正失败，保留旧报告数据")
+        return False
+    material_confirmations.clear_confirmations(analysis_dir)
+    run_state.clear_confirmation(task_id)
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     """执行分析。返回 0 成功、1 数据不完整、2 参数错误。"""
     args = parse_args(argv)
@@ -214,6 +229,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     for kind in ("before", "after", "comparison"):
         print(f"[analyze] 已保存 {kind}：{paths[kind]}")
+
+    if not _clear_previous_review(task_id, output_dir):
+        return 1
 
     # 统一报告数据供桌面看板读取；失败只提示，不影响分析本身。
     report_data_path = save_report_data(task_id, output_dir)

@@ -37,7 +37,6 @@ import history
 import report_data
 from inventory import (
     analysis_reader,
-    corrections,
     display_names,
     empty_backpack,
     excluded_materials,
@@ -207,12 +206,21 @@ def material_status_label(row: dict[str, Any]) -> str:
 
 
 def board_all_confirmed(board: dict[str, Any] | None) -> bool:
-    """看板里所有材料都「已确认」才为真；空看板不算完成。"""
-    return bool(
-        board
-        and board.get("rows")
-        and all(material_status_label(row) == CONFIRMED_LABEL for row in board["rows"])
-    )
+    """看板里所有材料都「已确认」才为真。
+
+    - 无看板数据（未分析/报告无法读取）→ False；
+    - 有效报告但零行（前后完全一致、无待比较项）→ 视为已确认完成；
+    - 有行时要求每一行都已确认。
+    """
+    if not isinstance(board, dict):
+        return False
+    rows = board.get("rows")
+    if not isinstance(rows, list):
+        return False
+    if not rows:
+        # 零行报告只有在分析结果完整（未因缺口/失败标 incomplete）时才视为完成。
+        return board.get("completeness") != "incomplete"
+    return all(material_status_label(row) == CONFIRMED_LABEL for row in rows)
 
 
 def infer_task_status(
@@ -490,15 +498,6 @@ def analysis_button_spec(
     }
 
 
-def clear_old_corrections(task_id: str) -> bool:
-    """重新分析前清空用户修正，使新一轮识别结果直接生效；失败返回 False。
-
-    只写 corrections.json，不碰原始识别 JSON 与截图。
-    """
-    analysis_dir = paths_for_task(task_id)["analysis_dir"]
-    return corrections.save_corrections(task_id, analysis_dir, []) is not None
-
-
 def create_new_task(now: Any = None) -> str:
     """本地新建一个任务：生成 ID、建两轮目录、初始化「进行中」状态、写为当前任务。
 
@@ -754,6 +753,7 @@ def load_board(
     return {
         "task_id": task_id,
         "source": source,
+        "completeness": str(comparison.get("completeness", "")),
         "rows": rows,
         "changed_count": sum(1 for row in rows if row["kind"] == "changed"),
         "unmatched_count": sum(1 for row in rows if row["kind"] == "unmatched"),
@@ -970,12 +970,6 @@ def save_material_confirmations(
     """保存用户显式确认的材料集合；只写确认记录，不动识别证据与修正。"""
     directory = analysis_dir or paths_for_task(task_id)["analysis_dir"]
     return material_confirmations.save_confirmations(task_id, directory, material_ids)
-
-
-def clear_material_confirmations(task_id: str, analysis_dir: str | None = None) -> bool:
-    """清空任务确认记录（重新分析时调用）。"""
-    directory = analysis_dir or paths_for_task(task_id)["analysis_dir"]
-    return material_confirmations.clear_confirmations(directory)
 
 
 def status_text(task_id: str | None = None) -> str:
@@ -1811,7 +1805,11 @@ class DesktopApp:
         self._refresh_collect_area()
 
     def _start_analysis(self) -> None:
-        """两轮截图就绪后分析；已有报告则就地重新分析，覆盖旧结果与旧修正。"""
+        """两轮截图就绪后分析；已有报告则就地重新分析。
+
+        旧修正与旧确认由分析子进程在新结果成功落盘后清空，避免子进程启动
+        失败时提前丢失用户数据。
+        """
         if not self.current_task:
             return
         def ready(phase: str) -> bool:
@@ -1825,14 +1823,6 @@ class DesktopApp:
             # 当前任务仍在采集中（截图还在写入），先结束截图再分析。
             return
         reanalyze = has_report(self.current_task)
-        if reanalyze:
-            # 旧修正与旧确认会让 report_data 继续展示上一轮结果；重新分析要看到
-            # 本轮识别结果，必须先清掉两者（原始识别证据与截图不动）。
-            if not clear_old_corrections(self.current_task):
-                return
-            clear_material_confirmations(self.current_task)
-            self._refresh_board()  # 旧确认已失效，立即回到「待确认」显示
-        run_state.clear_confirmation(self.current_task)
         self._run_kind("重新分析" if reanalyze else "分析截图", "analyze", self.current_task)
 
     def _build_detail_top(self) -> None:

@@ -309,3 +309,82 @@ def test_shared_pipeline_dedups_overlap(monkeypatch) -> None:
     assert result.overlap_count == 2
     assert result.stack_count == 2
     assert result.snapshot.materials["蜂窝"].quantity == 200
+
+
+def test_successful_analysis_clears_old_corrections_and_confirmations(
+    tmp_path, monkeypatch
+) -> None:
+    """新结果落盘后再清旧修正/确认，report_data 不套用上一轮修正。"""
+    from inventory import corrections, material_confirmations
+
+    monkeypatch.setattr(analyze.manifest, "scan_frames", lambda directory: ["a.png"])
+    monkeypatch.setattr(
+        analyze,
+        "analyze_round",
+        lambda paths, task_id, phase: _round(task_id, phase, {"蜂窝": (100, 1)}),
+    )
+    cleared: list[str] = []
+    monkeypatch.setattr(
+        analyze.run_state, "clear_confirmation", lambda task_id: cleared.append(task_id)
+    )
+
+    output = tmp_path / "analysis"
+    os.makedirs(output)
+    assert corrections.save_corrections(
+        "t1",
+        str(output),
+        [{"type": "set_material", "phase": "after", "material_id": "蜂窝", "quantity": 7}],
+    )
+    assert material_confirmations.save_confirmations("t1", str(output), ["蜂窝"])
+
+    code = analyze.main([
+        "--task-id", "t1",
+        "--before-dir", str(tmp_path / "b"),
+        "--after-dir", str(tmp_path / "a"),
+        "--output-dir", str(output),
+    ])
+
+    assert code == 0
+    assert corrections.load_corrections(str(output))["payload"]["corrections"] == []
+    assert material_confirmations.load_confirmations(str(output)) == set()
+    assert cleared == ["t1"]
+    payload = json.loads((output / "report_data.json").read_text(encoding="utf-8"))["payload"]
+    assert payload["corrections"]["applied"] == []
+
+
+def test_failed_analysis_keeps_old_corrections_and_confirmations(tmp_path, monkeypatch) -> None:
+    """结果落盘失败时不清修正与确认，避免用户数据在失败路径上丢失。"""
+    from inventory import corrections, material_confirmations
+
+    monkeypatch.setattr(analyze.manifest, "scan_frames", lambda directory: ["a.png"])
+    monkeypatch.setattr(
+        analyze,
+        "analyze_round",
+        lambda paths, task_id, phase: _round(task_id, phase, {"蜂窝": (100, 1)}),
+    )
+    monkeypatch.setattr(analyze.storage, "save_result", lambda result, path: False)
+    cleared: list[str] = []
+    monkeypatch.setattr(
+        analyze.run_state, "clear_confirmation", lambda task_id: cleared.append(task_id)
+    )
+
+    output = tmp_path / "analysis"
+    os.makedirs(output)
+    assert corrections.save_corrections(
+        "t1",
+        str(output),
+        [{"type": "set_material", "phase": "after", "material_id": "蜂窝", "quantity": 7}],
+    )
+    assert material_confirmations.save_confirmations("t1", str(output), ["蜂窝"])
+
+    code = analyze.main([
+        "--task-id", "t1",
+        "--before-dir", str(tmp_path / "b"),
+        "--after-dir", str(tmp_path / "a"),
+        "--output-dir", str(output),
+    ])
+
+    assert code == 1
+    assert len(corrections.load_corrections(str(output))["payload"]["corrections"]) == 1
+    assert material_confirmations.load_confirmations(str(output)) == {"蜂窝"}
+    assert cleared == []
