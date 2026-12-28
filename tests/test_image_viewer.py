@@ -52,3 +52,46 @@ def test_zoom_at_point_respects_bounds() -> None:
     assert scale == pytest.approx(8.0)
     scale, _ = desktop.zoom_at_point(0.1, (0.0, 0.0), (10.0, 10.0), 0.01)
     assert scale == pytest.approx(0.1)
+
+
+def test_viewer_frame_entries_orders_before_then_after(monkeypatch) -> None:
+    before = desktop.task.PHASE_BEFORE
+    after = desktop.task.PHASE_AFTER
+    frames = {
+        before: ["/x/before/frame_001.png", "/x/before/frame_002.png"],
+        after: ["/x/after/frame_001.png", "/x/after/frame_002.png"],
+    }
+    monkeypatch.setattr(desktop, "phase_frames", lambda _tid, phase: frames[phase])
+
+    entries = desktop.viewer_frame_entries("t1")
+
+    assert entries == [
+        ("/x/before/frame_001.png", before),
+        ("/x/before/frame_002.png", before),
+        ("/x/after/frame_001.png", after),
+        ("/x/after/frame_002.png", after),
+    ]
+    assert [phase for _path, phase in entries] == [before, before, after, after]
+
+
+def test_viewer_frame_entries_skips_empty_phase(monkeypatch) -> None:
+    before = desktop.task.PHASE_BEFORE
+    after = desktop.task.PHASE_AFTER
+    frames = {
+        before: [],
+        after: ["/x/frame_001.png"],
+    }
+    monkeypatch.setattr(desktop, "phase_frames", lambda _tid, phase: frames[phase])
+
+    assert desktop.viewer_frame_entries("t1") == [("/x/frame_001.png", after)]
+
+
+def test_viewer_title_shows_phase_and_filename() -> None:
+    assert (
+        desktop.viewer_title(desktop.task.PHASE_BEFORE, "/tmp/frame_001.png")
+        == "采集前 · frame_001.png"
+    )
+    assert (
+        desktop.viewer_title(desktop.task.PHASE_AFTER, "/tmp/frame_002.png")
+        == "采集后 · frame_002.png"
+    )

@@ -390,6 +390,21 @@ def zoom_at_point(
     return new_scale, new_offset
 
 
+def viewer_title(phase: str, path: str) -> str:
+    """图片查看器标题：轮次 + 文件名，跨采集前/后翻看时能直接区分。"""
+    label = "采集前" if phase == task.PHASE_BEFORE else "采集后"
+    return f"{label} · {os.path.basename(path)}"
+
+
+def viewer_frame_entries(task_id: str) -> list[tuple[str, str]]:
+    """图片查看器翻看列表：采集前各帧按序，再接采集后各帧按序。"""
+    entries: list[tuple[str, str]] = []
+    for phase in (task.PHASE_BEFORE, task.PHASE_AFTER):
+        for path in phase_frames(task_id, phase):
+            entries.append((path, phase))
+    return entries
+
+
 # ---- 采集截图数据层（纯函数，便于测试；不触碰识别证据）----
 _CAPTURE_DONE = "__capture_done__"
 _FRAME_NAME_RE = re.compile(r"^frame_(\d+)\.png$")
@@ -1075,33 +1090,54 @@ def pump_process(
 
 
 class ImageViewer:
-    """独立居中的图片查看窗口：滚轮以鼠标为锚点缩放，左键拖拽平移。
+    """独立居中的图片查看窗口：滚轮缩放，左键拖拽平移，左右箭头翻看。
 
     - 打开时在屏幕正中央，尺寸自适应图片但不超过屏幕 90%。
     - 滚轮缩放（Windows/Mac 的 MouseWheel，Linux 的 Button-4/5）。
     - 按住左键拖动图片平移；打开时自动适配窗口。
-    - 图片用 Canvas 承载，缩略图点击时由 DesktopApp 打开本窗口。
+    - 左右箭头叠加固定在窗口左右两侧（不占布局空间），按 采集前→采集后 的顺序
+      跨轮次翻看全部截图；到最左/最右时对应箭头禁用。
+    - 切换图片时重置缩放并居中，标题同步显示「轮次 · 文件名」。
     """
 
-    def __init__(self, parent: Any, path: str, title: str = "") -> None:
+    # 翻看箭头样式：白色大号字符，直接叠在画布上，不额外占位。
+    ARROW_MARGIN = 28
+    ARROW_FONT = ("Segoe UI", 36, "bold")
+    ARROW_FILL = "#ffffff"
+    ARROW_DISABLED_FILL = "#8a8a8a"
+
+    def __init__(
+        self,
+        parent: Any,
+        entries: list[tuple[str, str]],
+        start_index: int = 0,
+    ) -> None:
         import tkinter as tk
 
+        if not entries:
+            raise ValueError("没有可查看的截图")
         self.tk = tk
-        self.path = path
-        self._image = self._load_image(path)  # PIL Image 对象
+        self._entries = list(entries)
+        self._index = max(0, min(int(start_index), len(self._entries) - 1))
+        self.path, self._phase = self._entries[self._index]
+        self._image = self._load_image(self.path)  # PIL Image 对象
         self._photo: Any = None
         self.scale = 1.0
         self.offset: tuple[float, float] = (0.0, 0.0)
         self._drag_start: tuple[float, float] | None = None
+        self._can_prev = False
+        self._can_next = False
+        self._arrows: dict[str, int] = {}
 
         self.win = tk.Toplevel(parent)
-        self.win.title(title or os.path.basename(path))
+        self.win.title(viewer_title(self._phase, self.path))
         self._center_window()
 
         # 画布承载图片（无工具栏，图片占满窗口，顶部不留白）
         self.canvas = tk.Canvas(self.win, bg="#2b2b2b", highlightthickness=0)
         self.canvas.pack(side="top", fill="both", expand=True)
         self._canvas_item = self.canvas.create_image(0, 0, anchor="nw")
+        self._create_arrows()
 
         self.canvas.bind("<MouseWheel>", self._on_wheel)
         self.canvas.bind("<Button-4>", self._on_wheel_linux)
@@ -1109,8 +1145,11 @@ class ImageViewer:
         self.canvas.bind("<ButtonPress-1>", self._on_drag_start)
         self.canvas.bind("<B1-Motion>", self._on_drag_move)
         self.canvas.bind("<ButtonRelease-1>", self._on_drag_end)
+        self.canvas.bind("<Configure>", lambda _e: self._position_arrows())
         self.win.bind("<Escape>", lambda _e: self.win.destroy())
 
+        self._update_arrow_state()
+        self._position_arrows()
         # 窗口首次真实渲染后画布尺寸才准确，延迟一帧再做初始适配。
         self.win.after(50, self.fit_window)
 
@@ -1147,6 +1186,78 @@ class ImageViewer:
             width, height = self._win_size
         return (width, height)
 
+    def _create_arrows(self) -> None:
+        """在画布上创建左右翻看箭头（仅白色字符，直接叠在画布上）。"""
+        for name, glyph in (("prev", "<"), ("next", ">")):
+            tag = f"{name}_arrow"
+            text = self.canvas.create_text(
+                0,
+                0,
+                text=glyph,
+                font=self.ARROW_FONT,
+                fill=self.ARROW_FILL,
+                tags=("viewer_arrow", tag),
+            )
+            self._arrows[name] = text
+            self.canvas.tag_bind(
+                tag, "<Button-1>", lambda _e, n=name: self._on_arrow_click(n)
+            )
+        self.canvas.tag_raise("viewer_arrow")
+
+    def _find_neighbor(self, direction: int) -> int | None:
+        """沿方向找下一张仍存在的截图；文件被删除时跳过。"""
+        index = self._index + direction
+        while 0 <= index < len(self._entries):
+            if os.path.isfile(self._entries[index][0]):
+                return index
+            index += direction
+        return None
+
+    def _update_arrow_state(self) -> None:
+        self._can_prev = self._find_neighbor(-1) is not None
+        self._can_next = self._find_neighbor(1) is not None
+        for name, enabled in (("prev", self._can_prev), ("next", self._can_next)):
+            self.canvas.itemconfig(
+                self._arrows[name],
+                fill=self.ARROW_FILL if enabled else self.ARROW_DISABLED_FILL,
+            )
+
+    def _position_arrows(self) -> None:
+        """箭头固定在窗口左右两侧，不随图片缩放或拖拽移动。"""
+        cw, ch = self._canvas_size()
+        cy = ch / 2
+        margin = self.ARROW_MARGIN
+        self.canvas.coords(self._arrows["prev"], margin, cy)
+        self.canvas.coords(self._arrows["next"], cw - margin, cy)
+
+    def _on_arrow_click(self, name: str) -> None:
+        if name == "prev" and self._can_prev:
+            self._go(-1)
+        elif name == "next" and self._can_next:
+            self._go(1)
+
+    def _go(self, direction: int) -> None:
+        """翻到相邻截图；跳过已删除或无法读取的文件。"""
+        index = self._index + direction
+        while 0 <= index < len(self._entries):
+            path, phase = self._entries[index]
+            if os.path.isfile(path):
+                try:
+                    image = self._load_image(path)
+                except Exception:
+                    image = None
+                if image is not None:
+                    self._index = index
+                    self.path = path
+                    self._phase = phase
+                    self._image = image
+                    self.win.title(viewer_title(phase, path))
+                    self._update_arrow_state()
+                    self.fit_window()
+                    return
+            index += direction
+        self._update_arrow_state()
+
     def _render(self) -> None:
         from PIL import ImageTk
 
@@ -1182,6 +1293,13 @@ class ImageViewer:
         self._zoom_center(1.1 if getattr(event, "num", 4) == 4 else 1 / 1.1)
 
     def _on_drag_start(self, event: Any) -> None:
+        current = self.canvas.find_withtag("current")
+        if any(
+            "viewer_arrow" in self.canvas.gettags(item) for item in current
+        ):
+            # 点在翻看箭头上时不进入拖拽，交给箭头点击处理。
+            self._drag_start = None
+            return
         self._drag_start = (float(event.x), float(event.y))
 
     def _on_drag_move(self, event: Any) -> None:
@@ -1548,7 +1666,7 @@ class DesktopApp:
             if thumb is not None:
                 refs.append(thumb)
             label.grid(row=0, column=0)
-            label.bind("<Button-1>", lambda _e, p=path: self._open_image_viewer(p))
+            label.bind("<Button-1>", lambda _e, p=path, ph=phase: self._open_image_viewer(p, ph))
             self.ttk.Button(
                 card,
                 text="×",
@@ -1571,12 +1689,25 @@ class DesktopApp:
         except Exception:
             return None
 
-    def _open_image_viewer(self, path: str) -> None:
-        """点击缩略图：在屏幕中央打开可缩放/拖拽的图片查看窗口。"""
+    def _open_image_viewer(self, path: str, phase: str) -> None:
+        """点击缩略图：打开图片查看窗口，并可在采集前/后全部帧之间左右翻看。"""
         if not self.has_pil or not os.path.isfile(path):
             return
+        entries = viewer_frame_entries(self.current_task) if self.current_task else []
+        target = os.path.abspath(path)
+        start_index = next(
+            (
+                i
+                for i, (frame_path, _frame_phase) in enumerate(entries)
+                if os.path.abspath(frame_path) == target
+            ),
+            None,
+        )
+        if start_index is None:
+            entries = [(path, phase)]
+            start_index = 0
         try:
-            ImageViewer(self.root, path, title=os.path.basename(path))
+            ImageViewer(self.root, entries, start_index)
         except Exception:
             pass
 
