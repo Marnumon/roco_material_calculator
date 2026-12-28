@@ -233,3 +233,124 @@ def test_start_reanalysis_does_not_clear_before_subprocess(monkeypatch) -> None:
     app._start_analysis()
 
     assert runs == [("重新分析", "analyze", "t1")]
+
+
+class _FakeWidget:
+    def __init__(self) -> None:
+        self.state = None
+
+    def configure(self, **kwargs) -> None:
+        if "state" in kwargs:
+            self.state = kwargs["state"]
+
+
+class _FakeTree:
+    def __init__(self, selection: tuple[str, ...] = ()) -> None:
+        self._selection = selection
+
+    def selection(self) -> tuple[str, ...]:
+        return self._selection
+
+
+def test_material_selection_enables_batch_but_disables_modify_on_multi() -> None:
+    app = object.__new__(desktop.DesktopApp)
+    app.tk = type("TkConst", (), {"NORMAL": "normal", "DISABLED": "disabled"})()
+    app.board = {"rows": [{"material_id": "A"}, {"material_id": "B"}]}
+    app.delete_btn = _FakeWidget()
+    app.confirm_btn = _FakeWidget()
+    app.modify_btn = _FakeWidget()
+
+    app.tree = _FakeTree(())
+    app._on_row_selected(None)
+    assert (app.delete_btn.state, app.confirm_btn.state, app.modify_btn.state) == (
+        "disabled", "disabled", "disabled"
+    )
+
+    app.tree = _FakeTree(("A",))
+    app._on_row_selected(None)
+    assert (app.delete_btn.state, app.confirm_btn.state, app.modify_btn.state) == (
+        "normal", "normal", "normal"
+    )
+
+    app.tree = _FakeTree(("A", "B"))
+    app._on_row_selected(None)
+    assert (app.delete_btn.state, app.confirm_btn.state, app.modify_btn.state) == (
+        "normal", "normal", "disabled"
+    )
+    # 多选时按语法规则：删除与确认仍可用，修改禁用。
+
+
+def test_selected_rows_returns_all_selected_materials_in_order() -> None:
+    app = object.__new__(desktop.DesktopApp)
+    app.board = {"rows": [{"material_id": "A"}, {"material_id": "B"}]}
+    app.tree = _FakeTree(("B", "missing", "A"))
+    assert [row["material_id"] for row in app._selected_rows()] == ["B", "A"]
+
+
+def test_delete_material_removes_all_selected_rows(tmp_path, monkeypatch) -> None:
+    app = object.__new__(desktop.DesktopApp)
+    app.current_task = "t1"
+    app.board = {
+        "rows": [
+            {"material_id": "A"},
+            {"material_id": "B"},
+            {"material_id": "C"},
+        ],
+        "desired_before": {
+            "A": {"quantity": 1, "stack_count": 1},
+            "B": {"quantity": 2, "stack_count": 1},
+            "C": {"quantity": 3, "stack_count": 1},
+        },
+        "desired_after": {
+            "A": {"quantity": 4, "stack_count": 1},
+            "B": {"quantity": 5, "stack_count": 1},
+            "C": {"quantity": 6, "stack_count": 1},
+        },
+    }
+    app.tree = _FakeTree(("A", "B"))
+    monkeypatch.setattr(
+        desktop, "paths_for_task", lambda _tid: {"analysis_dir": str(tmp_path)}
+    )
+    saved_manual: dict[str, object] = {}
+
+    def fake_save_manual(task_id, analysis_dir, ids):
+        saved_manual.update(task_id=task_id, analysis_dir=analysis_dir, ids=set(ids))
+        return True
+
+    monkeypatch.setattr(
+        desktop.manual_rows, "load_manual_rows", lambda _d: {"B", "C"}
+    )
+    monkeypatch.setattr(desktop.manual_rows, "save_manual_rows", fake_save_manual)
+    saved: list[tuple[dict, dict]] = []
+    app._save_now = lambda before, after: (saved.append((before, after)), True)[1]
+
+    app._delete_material()
+
+    assert len(saved) == 1
+    before, after = saved[0]
+    assert set(before) == {"C"} and set(after) == {"C"}
+    assert before["C"]["quantity"] == 3
+    assert saved_manual == {
+        "task_id": "t1",
+        "analysis_dir": str(tmp_path),
+        "ids": {"C"},
+    }
+
+
+def test_confirm_selected_confirms_all_selected_materials() -> None:
+    app = object.__new__(desktop.DesktopApp)
+    app.board = {"rows": [{"material_id": "A"}, {"material_id": "B"}]}
+    app.tree = _FakeTree(("B", "A"))
+    calls: list[list[str]] = []
+    app._confirm_materials = lambda ids: calls.append(ids)
+    app._confirm_selected()
+    assert calls == [["B", "A"]]
+
+
+def test_open_modify_dialog_ignores_multiple_selection() -> None:
+    app = object.__new__(desktop.DesktopApp)
+    app.current_task = "t1"
+    app.board = {"rows": [{"material_id": "A"}, {"material_id": "B"}]}
+    app.tree = _FakeTree(("A", "B"))
+    # 多选时直接返回，不应访问 tk/root 或创建窗口。
+    app._open_modify_dialog()

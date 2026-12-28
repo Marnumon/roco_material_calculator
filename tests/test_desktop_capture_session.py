@@ -231,7 +231,7 @@ def test_delete_task_stops_its_capture_before_removing(monkeypatch) -> None:
         "save",
         lambda notes: events.append(("save_notes", notes)) or True,
     )
-    app._selected_task_row = lambda: {"task_id": "t1", "name": "t1"}
+    app._selected_task_rows = lambda: [{"task_id": "t1", "name": "t1"}]
     monkeypatch.setattr(
         desktop.DesktopApp,
         "_remove_task_dir",
@@ -251,6 +251,103 @@ def test_delete_task_stops_its_capture_before_removing(monkeypatch) -> None:
     ]
     assert app._capture_session is None
     assert app.current_task is None
+
+
+def test_delete_selected_operates_on_all_selected_tasks(monkeypatch) -> None:
+    app = _make_app(current_task="t2")
+    proc = FakeProc(pid=102)
+    app._capture_session = {
+        "task_id": "t2",
+        "phase": task.PHASE_BEFORE,
+        "proc": proc,
+        "pid": 102,
+    }
+    events: list[tuple] = []
+    monkeypatch.setattr(
+        desktop, "stop_capture_process",
+        lambda p, tid, ph: events.append(("stop", tid)) or True,
+    )
+    monkeypatch.setattr(desktop.task, "read_current_task_id", lambda: "t1")
+    monkeypatch.setattr(
+        desktop.task,
+        "clear_current_task_id",
+        lambda expected=None: events.append(("clear_pointer", expected)) or True,
+    )
+    monkeypatch.setattr(desktop.task_meta, "load", lambda: {"t1": "a", "t2": "b", "t3": "c"})
+    monkeypatch.setattr(
+        desktop.task_meta,
+        "save",
+        lambda notes: events.append(("save_notes", dict(notes))) or True,
+    )
+    app._selected_task_rows = lambda: [
+        {"task_id": "t1", "name": "t1"},
+        {"task_id": "t2", "name": "t2"},
+    ]
+    monkeypatch.setattr(
+        desktop.DesktopApp,
+        "_remove_task_dir",
+        staticmethod(lambda tid: events.append(("remove", tid)) or True),
+    )
+    import tkinter.messagebox as messagebox
+
+    asked: dict[str, str] = {}
+
+    def fake_confirm(title: str, message: str) -> bool:
+        asked["title"] = title
+        asked["message"] = message
+        return True
+
+    monkeypatch.setattr(messagebox, "askyesno", fake_confirm)
+
+    app._delete_selected()
+
+    assert asked["title"] == "删除任务"
+    assert "选中的 2 个任务" in asked["message"]
+    assert "t1" in asked["message"] and "t2" in asked["message"]
+    assert events == [
+        ("stop", "t2"),
+        ("remove", "t1"),
+        ("remove", "t2"),
+        ("clear_pointer", "t1"),
+        ("save_notes", {"t3": "c"}),
+    ]
+    assert app._capture_session is None
+    assert app.current_task is None
+
+
+def test_delete_selected_cancel_keeps_all_selected_tasks(monkeypatch) -> None:
+    app = _make_app(current_task="t1")
+    events: list[tuple] = []
+    app._selected_task_rows = lambda: [
+        {"task_id": "t1", "name": "t1"},
+        {"task_id": "t2", "name": "t2"},
+    ]
+    monkeypatch.setattr(
+        desktop.DesktopApp,
+        "_remove_task_dir",
+        staticmethod(lambda tid: events.append(("remove", tid)) or True),
+    )
+    import tkinter.messagebox as messagebox
+
+    monkeypatch.setattr(messagebox, "askyesno", lambda *a, **k: False)
+
+    app._delete_selected()
+
+    assert events == []
+
+
+def test_selected_task_rows_returns_all_selected_rows() -> None:
+    class FakeTree:
+        def selection(self):
+            return ("t2", "missing", "t1")
+
+    app = _make_app()
+    app.task_tree = FakeTree()
+    app._task_rows = {
+        "t1": {"task_id": "t1", "name": "t1"},
+        "t2": {"task_id": "t2", "name": "t2"},
+    }
+    assert [row["task_id"] for row in app._selected_task_rows()] == ["t2", "t1"]
 
 
 def test_stop_capture_for_other_task_keeps_session(monkeypatch) -> None:

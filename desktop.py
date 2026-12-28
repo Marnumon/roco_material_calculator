@@ -2154,6 +2154,12 @@ class DesktopApp:
         selected = self.task_tree.selection()
         return selected[0] if selected else None
 
+    def _selected_task_rows(self) -> list[dict[str, Any]]:
+        """任务表当前选中的全部任务行（保持选中顺序，忽略未知项）。"""
+        selection = self.task_tree.selection() if hasattr(self, "task_tree") else ()
+        rows = getattr(self, "_task_rows", {})
+        return [rows[task_id] for task_id in selection if task_id in rows]
+
     def _selected_task_row(self) -> dict[str, Any] | None:
         task_id = self._selected_task_id()
         return getattr(self, "_task_rows", {}).get(task_id) if task_id else None
@@ -2257,6 +2263,7 @@ class DesktopApp:
             self.empty_placeholder.tkraise()
         self.delete_btn.configure(state="disabled")
         self.modify_btn.configure(state="disabled")
+        self.confirm_btn.configure(state="disabled")
 
     def _render_board(self) -> None:
         assert self.board is not None
@@ -2300,6 +2307,7 @@ class DesktopApp:
 
         self.delete_btn.configure(state="disabled")
         self.modify_btn.configure(state="disabled")
+        self.confirm_btn.configure(state="disabled")
 
     @staticmethod
     def _qty_text(value: Any) -> str:
@@ -2322,22 +2330,21 @@ class DesktopApp:
         return self.icons[path]
 
     # ---------- 选择 ----------
-    def _selected_row(self) -> dict[str, Any] | None:
+    def _selected_rows(self) -> list[dict[str, Any]]:
+        """材料表当前选中的全部行（保持选中顺序，忽略未知项）。"""
         selected = self.tree.selection()
         if not selected or self.board is None:
-            return None
-        material_id = selected[0]
-        for row in self.board["rows"]:
-            if row["material_id"] == material_id:
-                return row
-        return None
+            return []
+        rows_by_id = {row["material_id"]: row for row in self.board["rows"]}
+        return [rows_by_id[mid] for mid in selected if mid in rows_by_id]
 
     def _on_row_selected(self, _event: Any) -> None:
-        row = self._selected_row()
-        state = self.tk.NORMAL if row else self.tk.DISABLED
+        rows = self._selected_rows()
+        state = self.tk.NORMAL if rows else self.tk.DISABLED
         self.delete_btn.configure(state=state)
-        self.modify_btn.configure(state=state)
         self.confirm_btn.configure(state=state)
+        # 修改只针对单个材料，多选时不可交互。
+        self.modify_btn.configure(state=self.tk.NORMAL if len(rows) == 1 else self.tk.DISABLED)
 
     # ---------- 编辑 ----------
     def _desired(self) -> tuple[dict[str, dict[str, int]], dict[str, dict[str, int]]] | None:
@@ -2427,9 +2434,10 @@ class DesktopApp:
         两个输入框留空表示保持原值不变；确定后走 save_board_edits 保存修正
         并重算差值，确认状态不受影响。
         """
-        row = self._selected_row()
-        if row is None or self.board is None or not self.current_task:
+        rows = self._selected_rows()
+        if len(rows) != 1 or self.board is None or not self.current_task:
             return
+        row = rows[0]
         tk = self.tk
         ttk = self.ttk
 
@@ -2487,19 +2495,22 @@ class DesktopApp:
         win.focus_set()
 
     def _delete_material(self) -> None:
-        row = self._selected_row()
+        rows = self._selected_rows()
         desired = self._desired()
-        if row is None or desired is None:
+        if not rows or desired is None:
             return
-        material_id = row["material_id"]
+        material_ids = [row["material_id"] for row in rows]
         before, after = desired
         analysis_dir = paths_for_task(self.current_task)["analysis_dir"]
         manual_ids = manual_rows.load_manual_rows(analysis_dir)
-        if material_id in manual_ids:
-            manual_ids.remove(material_id)
-            manual_rows.save_manual_rows(self.current_task, analysis_dir, manual_ids)
-        before.pop(material_id, None)
-        after.pop(material_id, None)
+        removed_manual = manual_ids & set(material_ids)
+        if removed_manual:
+            manual_rows.save_manual_rows(
+                self.current_task, analysis_dir, manual_ids - removed_manual
+            )
+        for material_id in material_ids:
+            before.pop(material_id, None)
+            after.pop(material_id, None)
         self._save_now(before, after)
 
     def _add_material(self) -> None:
@@ -2637,10 +2648,10 @@ class DesktopApp:
         self._refresh_task_list()
 
     def _confirm_selected(self) -> None:
-        row = self._selected_row()
-        if row is None:
+        rows = self._selected_rows()
+        if not rows:
             return
-        self._confirm_materials([row["material_id"]])
+        self._confirm_materials([row["material_id"] for row in rows])
 
     def _confirm_all(self) -> None:
         if self.board is None or not self.board["rows"]:
@@ -2747,21 +2758,33 @@ class DesktopApp:
         ).start()
 
     def _delete_selected(self) -> None:
-        """彻底删除选中任务目录（含原始截图），需二次确认。"""
+        """彻底删除选中的全部任务目录（含原始截图），需二次确认。"""
         from tkinter import messagebox
 
-        row = self._selected_task_row()
-        if not row:
+        rows = self._selected_task_rows()
+        if not rows:
             return
-        task_id = row["task_id"]
-        if not messagebox.askyesno(
-            "删除任务",
-            f"确认彻底删除任务「{row['name']}」（{task_id}）？\n目录下的截图与分析结果会永久删除，不可恢复。",
-        ):
+        if len(rows) == 1:
+            row = rows[0]
+            message = (
+                f"确认彻底删除任务「{row['name']}」（{row['task_id']}）？\n"
+                "目录下的截图与分析结果会永久删除，不可恢复。"
+            )
+        else:
+            names = "、".join(row["name"] for row in rows[:5])
+            if len(rows) > 5:
+                names += f" 等 {len(rows)} 个任务"
+            message = (
+                f"确认彻底删除选中的 {len(rows)} 个任务？\n{names}\n"
+                "目录下的截图与分析结果会永久删除，不可恢复。"
+            )
+        if not messagebox.askyesno("删除任务", message):
             return
-        self._stop_capture_for_task(task_id)
-        if self._remove_task_dir(task_id):
-            self._forget_deleted_tasks({task_id})
+        ids = [row["task_id"] for row in rows]
+        for task_id in ids:
+            self._stop_capture_for_task(task_id)
+        removed_ids = {task_id for task_id in ids if self._remove_task_dir(task_id)}
+        self._forget_deleted_tasks(removed_ids)
         self._refresh_task_list()
 
     def _delete_all(self) -> None:
