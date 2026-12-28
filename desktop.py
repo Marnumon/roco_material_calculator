@@ -2665,10 +2665,6 @@ class DesktopApp:
         if self._page == "detail":
             self._refresh_collect_area()
 
-    def _any_capture_running(self) -> bool:
-        """当前是否有采集子进程在运行。"""
-        return self._session_is_running(self._active_capture())
-
     def _on_capture_finished_early(self, session: dict[str, Any]) -> None:
         """收到子进程结束标记：立刻清理会话、刷新缩略图并恢复窗口。
 

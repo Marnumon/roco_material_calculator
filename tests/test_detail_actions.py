@@ -50,7 +50,7 @@ def test_stop_capture_process_terminates_and_writes_manifest(tmp_path, monkeypat
     assert written == [("t1", task.PHASE_BEFORE)]  # 已退出进程不补写
 
 
-def test_any_capture_running_and_task_filter() -> None:
+def test_capture_session_task_filter() -> None:
     class FakeProc:
         def __init__(self, running: bool) -> None:
             self.running = running
@@ -65,7 +65,6 @@ def test_any_capture_running_and_task_filter() -> None:
         "proc": FakeProc(True),
         "pid": 101,
     }
-    assert app._any_capture_running() is True
     assert app._capture_active_for("t1") is True
     assert app._capture_active_for("t1", task.PHASE_BEFORE) is True
     assert app._capture_active_for("t1", task.PHASE_AFTER) is False
@@ -73,10 +72,9 @@ def test_any_capture_running_and_task_filter() -> None:
     assert app._capture_active_for(None) is False
 
     app._capture_session["proc"] = FakeProc(False)
-    assert app._any_capture_running() is False
     assert app._capture_active_for("t1") is False
     app._capture_session = None
-    assert app._any_capture_running() is False
+    assert app._capture_active_for("t1") is False
 
 
 def test_on_capture_finished_early_terminates_and_restores() -> None:
