@@ -158,7 +158,7 @@ def test_empty_round_is_never_complete() -> None:
     analyze._guard_empty_round(empty, "before")
     assert empty.snapshot.completeness == "incomplete"
     assert empty.snapshot.empty_round is False
-    assert "无 frame_*.png" in empty.snapshot.failure_reason
+    assert "无有效截图" in empty.snapshot.failure_reason
 
 
 def test_declared_empty_round_is_complete_and_marked() -> None:

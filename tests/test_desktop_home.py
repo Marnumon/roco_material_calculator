@@ -270,7 +270,7 @@ def test_remove_task_dir_deletes_real_dir(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(task, "TASKS_DIR", str(tmp_path))
     d = tmp_path / "t1"
     d.mkdir()
-    (d / "frame_001.png").write_bytes(b"x")
+    (d / "t1_before_001.png").write_bytes(b"x")
     assert desktop.DesktopApp._remove_task_dir("t1") is True
     assert not d.exists()
 

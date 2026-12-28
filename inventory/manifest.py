@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import os
-import re
 import struct
 import threading
 from datetime import datetime
@@ -22,9 +21,9 @@ import numpy as np
 
 from models.schema import CaptureRound, Screenshot, envelope
 from modules.storage import load_json, save_raw
+from inventory.task import parse_frame_name
 
 MANIFEST_NAME = "manifest.json"
-_FRAME_RE = re.compile(r"^frame_(\d+)\.png$")
 
 # 桌面端通过子进程标准输出识别「本轮截图已结束」的标记前缀。
 # 结束截图后子进程先写 manifest 再输出该标记，桌面端即可立刻刷新界面与恢复窗口，
@@ -112,15 +111,15 @@ def _captured_at(path: str) -> str:
 
 
 def scan_frames(directory: str) -> list[str]:
-    """返回轮次目录内按编号排序的 frame_NNN.png 路径。"""
+    """返回轮次目录内按编号排序的 <task_id>_<phase>_NNN.png 路径。"""
     if not os.path.isdir(directory):
         return []
     matched = []
     for name in os.listdir(directory):
-        match = _FRAME_RE.fullmatch(name)
-        if match:
-            matched.append((int(match.group(1)), os.path.join(directory, name)))
-    return [path for _, path in sorted(matched)]
+        number = parse_frame_name(name)
+        if number is not None:
+            matched.append((number, name, os.path.join(directory, name)))
+    return [path for _, _, path in sorted(matched)]
 
 
 def build_capture_round(

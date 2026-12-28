@@ -58,18 +58,18 @@ def test_viewer_frame_entries_orders_before_then_after(monkeypatch) -> None:
     before = desktop.task.PHASE_BEFORE
     after = desktop.task.PHASE_AFTER
     frames = {
-        before: ["/x/before/frame_001.png", "/x/before/frame_002.png"],
-        after: ["/x/after/frame_001.png", "/x/after/frame_002.png"],
+        before: ["/x/before/t1_before_001.png", "/x/before/t1_before_002.png"],
+        after: ["/x/after/t1_after_001.png", "/x/after/t1_after_002.png"],
     }
     monkeypatch.setattr(desktop, "phase_frames", lambda _tid, phase: frames[phase])
 
     entries = desktop.viewer_frame_entries("t1")
 
     assert entries == [
-        ("/x/before/frame_001.png", before),
-        ("/x/before/frame_002.png", before),
-        ("/x/after/frame_001.png", after),
-        ("/x/after/frame_002.png", after),
+        ("/x/before/t1_before_001.png", before),
+        ("/x/before/t1_before_002.png", before),
+        ("/x/after/t1_after_001.png", after),
+        ("/x/after/t1_after_002.png", after),
     ]
     assert [phase for _path, phase in entries] == [before, before, after, after]
 
@@ -79,19 +79,19 @@ def test_viewer_frame_entries_skips_empty_phase(monkeypatch) -> None:
     after = desktop.task.PHASE_AFTER
     frames = {
         before: [],
-        after: ["/x/frame_001.png"],
+        after: ["/x/t1_after_001.png"],
     }
     monkeypatch.setattr(desktop, "phase_frames", lambda _tid, phase: frames[phase])
 
-    assert desktop.viewer_frame_entries("t1") == [("/x/frame_001.png", after)]
+    assert desktop.viewer_frame_entries("t1") == [("/x/t1_after_001.png", after)]
 
 
 def test_viewer_title_shows_phase_and_filename() -> None:
     assert (
-        desktop.viewer_title(desktop.task.PHASE_BEFORE, "/tmp/frame_001.png")
-        == "采集前 · frame_001.png"
+        desktop.viewer_title(desktop.task.PHASE_BEFORE, "/tmp/20261227_153000_before_001.png")
+        == "采集前 · 20261227_153000_before_001.png"
     )
     assert (
-        desktop.viewer_title(desktop.task.PHASE_AFTER, "/tmp/frame_002.png")
-        == "采集后 · frame_002.png"
+        desktop.viewer_title(desktop.task.PHASE_AFTER, "/tmp/20261227_153000_after_002.png")
+        == "采集后 · 20261227_153000_after_002.png"
     )

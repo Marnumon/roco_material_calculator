@@ -10,9 +10,17 @@ from inventory import manifest
 from models.schema import SCHEMA_VERSION
 
 
-def _make_frame(directory: str, number: int, width: int = 64, height: int = 48) -> str:
+def _make_frame(
+    directory: str,
+    number: int,
+    width: int = 64,
+    height: int = 48,
+    name: str | None = None,
+    phase: str = "before",
+) -> str:
     os.makedirs(directory, exist_ok=True)
-    path = os.path.join(directory, f"frame_{number:03d}.png")
+    filename = name or f"task-001_{phase}_{number:03d}.png"
+    path = os.path.join(directory, filename)
     image = np.full((height, width, 3), 120, dtype=np.uint8)
     cv2.imencode(".png", image)[1].tofile(path)
     return path
@@ -29,7 +37,9 @@ def test_scan_frames_sorted_by_number(tmp_path) -> None:
 
     frames = manifest.scan_frames(directory)
     assert [os.path.basename(p) for p in frames] == [
-        "frame_001.png", "frame_002.png", "frame_003.png"
+        "task-001_before_001.png",
+        "task-001_before_002.png",
+        "task-001_before_003.png",
     ]
 
 
@@ -55,8 +65,8 @@ def test_write_and_read_manifest(tmp_path) -> None:
 
 def test_bad_frame_marks_round_needs_review(tmp_path) -> None:
     directory = str(tmp_path / "after")
-    _make_frame(directory, 1)
-    broken = os.path.join(directory, "frame_002.png")
+    _make_frame(directory, 1, phase="after")
+    broken = os.path.join(directory, "task-001_after_002.png")
     with open(broken, "wb") as handle:
         handle.write(b"not a png")
 
@@ -93,14 +103,14 @@ def test_finish_marker_roundtrip() -> None:
 def test_png_size_fast_reads_complete_png(tmp_path) -> None:
     directory = str(tmp_path / "before")
     _make_frame(directory, 1, 80, 60)
-    path = os.path.join(directory, "frame_001.png")
+    path = os.path.join(directory, "task-001_before_001.png")
     assert manifest._png_size_fast(path) == (80, 60)
     assert manifest._size_of(path) == (80, 60)
 
 
 def test_png_size_falls_back_when_iend_missing(tmp_path) -> None:
     """头部看似合法但缺 IEND 的截断 PNG 不能走快速路径，仍按解码失败处理。"""
-    path = tmp_path / "frame_001.png"
+    path = tmp_path / "task-001_before_001.png"
     header = (
         b"\x89PNG\r\n\x1a\n"
         + b"\x00\x00\x00\rIHDR"
@@ -109,3 +119,17 @@ def test_png_size_falls_back_when_iend_missing(tmp_path) -> None:
     path.write_bytes(header + b"garbage")
     assert manifest._png_size_fast(str(path)) is None
     assert manifest._size_of(str(path)) == (0, 0)
+
+
+
+def test_scan_frames_ignores_other_names_and_sorts_numerically(tmp_path) -> None:
+    directory = str(tmp_path / "before")
+    _make_frame(directory, 10)
+    _make_frame(directory, 2)
+    _make_frame(directory, 1, name="frame_001.png")
+    _make_frame(directory, 1, name="untitled.png")
+    frames = manifest.scan_frames(directory)
+    assert [os.path.basename(p) for p in frames] == [
+        "task-001_before_002.png",
+        "task-001_before_010.png",
+    ]

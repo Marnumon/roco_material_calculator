@@ -61,8 +61,8 @@ def test_import_image_files_appends_and_writes_manifest(isolated) -> None:
     assert len(result["imported"]) == 2
     frames = desktop.phase_frames(task_id, task.PHASE_BEFORE)
     assert len(frames) == 2
-    assert os.path.basename(frames[0]) == "frame_001.png"
-    assert os.path.basename(frames[1]) == "frame_002.png"
+    assert os.path.basename(frames[0]) == f"{task_id}_before_001.png"
+    assert os.path.basename(frames[1]) == f"{task_id}_before_002.png"
     manifest_path = os.path.join(
         task.round_directory(task_id, task.PHASE_BEFORE), manifest.MANIFEST_NAME
     )
@@ -75,7 +75,7 @@ def test_import_image_files_appends_and_writes_manifest(isolated) -> None:
         task_id, task.PHASE_BEFORE, [str(src3)]
     )
     assert result2["ok"] is True
-    assert os.path.basename(result2["imported"][0]) == "frame_003.png"
+    assert os.path.basename(result2["imported"][0]) == f"{task_id}_before_003.png"
     assert len(desktop.phase_frames(task_id, task.PHASE_BEFORE)) == 3
 
 
@@ -112,7 +112,7 @@ def test_remove_phase_frame_and_manifest(isolated) -> None:
 
 def test_remove_rejects_outside_or_non_frame_path(isolated) -> None:
     task_id = desktop.create_new_task(datetime(2026, 12, 13, 15, 30, 0))
-    outside = isolated / "frame_001.png"
+    outside = isolated / f"{task_id}_before_001.png"
     _make_image(outside)
     assert desktop.remove_phase_frame(task_id, task.PHASE_BEFORE, str(outside)) is False
 
@@ -124,8 +124,18 @@ def test_remove_rejects_outside_or_non_frame_path(isolated) -> None:
 
 def test_next_frame_number() -> None:
     assert desktop._next_frame_number([]) == 0
-    assert desktop._next_frame_number(["x/frame_001.png", "x/frame_009.png"]) == 9
+    assert desktop._next_frame_number(
+        ["x/t1_before_001.png", "x/t1_before_009.png"]
+    ) == 9
     assert desktop._next_frame_number(["frame_abc.png"]) == 0
+    # 指定任务与阶段时，忽略其他前缀的文件。
+    frames = [
+        "x/t1_before_003.png",
+        "x/t1_after_020.png",
+        "x/other_before_030.png",
+    ]
+    assert desktop._next_frame_number(frames, "t1", "before") == 3
+    assert desktop._next_frame_number(frames, "t1", "after") == 20
 
 
 def test_capture_done_token_roundtrip() -> None:
@@ -136,7 +146,7 @@ def test_capture_done_token_roundtrip() -> None:
 
 
 def test_visible_capture_frames_limits_to_two() -> None:
-    frames = [f"frame_{i:03d}.png" for i in range(1, 6)]
+    frames = [f"t1_before_{i:03d}.png" for i in range(1, 6)]
     assert desktop.visible_capture_frames(frames) == frames[:2]
     assert desktop.visible_capture_frames(frames[:1]) == frames[:1]
     assert desktop.visible_capture_frames([]) == []
@@ -146,3 +156,17 @@ def test_capture_done_token_carries_pid() -> None:
     token = desktop.capture_done_token(task.PHASE_BEFORE, 4321)
     assert desktop.is_capture_done(token) == task.PHASE_BEFORE
     assert token[2] == 4321
+
+
+
+def test_remove_rejects_wrong_task_or_phase_prefix(isolated) -> None:
+    task_id = desktop.create_new_task(datetime(2026, 12, 13, 15, 30, 0))
+    directory = task.round_directory(task_id, task.PHASE_BEFORE)
+    import os
+
+    wrong_task = os.path.join(directory, "other_before_001.png")
+    wrong_phase = os.path.join(directory, f"{task_id}_after_001.png")
+    _make_image(wrong_task)
+    _make_image(wrong_phase)
+    assert desktop.remove_phase_frame(task_id, task.PHASE_BEFORE, wrong_task) is False
+    assert desktop.remove_phase_frame(task_id, task.PHASE_BEFORE, wrong_phase) is False

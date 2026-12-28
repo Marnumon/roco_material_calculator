@@ -112,6 +112,8 @@ def main(argv: list[str] | None = None) -> int:
 
     listener, _session = capture.start_manual_capture_hotkey(
         directory=directory,
+        task_id=task_id,
+        phase=args.phase,
         on_finish=lambda _: _write_manifest(),
         restart_on_finish=False,
     )

@@ -36,6 +36,45 @@ def is_valid_phase(phase: str) -> bool:
     return phase in _VALID_PHASES
 
 
+FRAME_NUMBER_WIDTH = 3
+_NEW_FRAME_RE = re.compile(r"^(?P<task_id>.+)_(?P<phase>before|after)_(?P<number>\d+)\.png$")
+
+
+def frame_filename(task_id: str, phase: str, number: int) -> str:
+    """生成截图文件名：<task_id>_<phase>_<编号>.png（编号至少 3 位）。"""
+    if not is_valid_task_id(task_id):
+        raise ValueError(f"非法 task_id：{task_id!r}")
+    if not is_valid_phase(phase):
+        raise ValueError(f"非法 phase：{phase!r}")
+    return f"{task_id}_{phase}_{int(number):0{FRAME_NUMBER_WIDTH}d}.png"
+
+
+def parse_frame_name(
+    name: str,
+    task_id: str | None = None,
+    phase: str | None = None,
+) -> int | None:
+    """从截图文件名解析编号；不符合命名规则返回 None。
+
+    指定 task_id/phase 时要求完整匹配对应前缀；不指定时按通用格式解析，
+    供目录扫描按编号排序（任务与阶段由所在轮次目录确定）。
+    """
+    if not isinstance(name, str):
+        return None
+    if task_id is not None or phase is not None:
+        if not task_id or not is_valid_task_id(task_id) or not is_valid_phase(phase or ""):
+            return None
+        prefix = f"{task_id}_{phase}_"
+        if not name.startswith(prefix) or not name.endswith(".png"):
+            return None
+        digits = name[len(prefix):-len(".png")]
+        return int(digits) if digits.isdigit() else None
+    match = _NEW_FRAME_RE.fullmatch(name)
+    if not match or not is_valid_task_id(match.group("task_id")):
+        return None
+    return int(match.group("number"))
+
+
 def is_valid_task_id(task_id: str) -> bool:
     return bool(task_id) and bool(_TASK_ID_RE.fullmatch(task_id))
 

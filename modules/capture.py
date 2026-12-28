@@ -9,11 +9,12 @@
 """
 
 import os
-import re
 import threading
 from typing import Any, Callable, Optional
 
 import numpy as np
+
+from inventory import task
 
 # 游戏窗口匹配参数
 WINDOW_TITLE_KEYWORD = "洛克王国"
@@ -104,7 +105,7 @@ class ManualCaptureSession:
     """手动多截图会话。
 
     用户手动滚动背包，每滚一段按一次热键截一张；
-    程序按 frame_001.png、frame_002.png ... 递增命名保存到目标目录。
+    程序按 <task_id>_<before|after>_001.png 递增命名保存到目标目录。
 
     重要：start() 绝不删除或覆盖任何已有截图。原始截图是识别与复核的唯一
     证据，一次会话只追加新帧，编号从目录中已有的最大编号继续。
@@ -124,26 +125,30 @@ class ManualCaptureSession:
         self._dir = ""
 
     @staticmethod
-    def _next_frame_number(directory: str) -> int:
-        """返回目录中 frame_NNN.png 的最大编号；没有帧时返回 0。"""
+    def _next_frame_number(directory: str, task_id: str, phase: str) -> int:
+        """返回目录中该任务/轮次截图的最大编号；没有帧时返回 0。"""
         highest = 0
         for name in os.listdir(directory):
-            match = re.fullmatch(r"frame_(\d+)\.png", name)
-            if match:
-                highest = max(highest, int(match.group(1)))
+            number = task.parse_frame_name(name, task_id, phase)
+            if number is not None:
+                highest = max(highest, number)
         return highest
 
-    def start(self, directory: str) -> None:
+    def start(self, directory: str, task_id: str, phase: str) -> None:
         """开启新会话，不删除任何旧帧。
 
         Args:
             directory: 本轮截图保存目录（每轮独立，如 task.round_directory 返回的
                 路径），避免 BEFORE / AFTER 帧混在同一目录。
+            task_id: 任务 ID，用于拼接截图文件名前缀。
+            phase: 采集阶段（before / after），用于拼接截图文件名。
         """
         with self._lock:
             os.makedirs(directory, exist_ok=True)
             self._dir = directory
-            self._counter = self._next_frame_number(directory)
+            self._task_id = task_id
+            self._phase = phase
+            self._counter = self._next_frame_number(directory, task_id, phase)
             self._paths = []
             self._active = True
 
@@ -158,7 +163,8 @@ class ManualCaptureSession:
                 print("[manual] 截图失败，本次跳过")
                 return None
             self._counter += 1
-            path = os.path.join(self._dir, f"frame_{self._counter:03d}.png")
+            name = task.frame_filename(self._task_id, self._phase, self._counter)
+            path = os.path.join(self._dir, name)
             if not self._capturer.save(frame, path):
                 self._counter -= 1  # 保存失败则回滚，保持文件名连续
                 return None
@@ -180,6 +186,8 @@ class ManualCaptureSession:
 def start_manual_capture_hotkey(
     session: Optional[ManualCaptureSession] = None,
     directory: str = "",
+    task_id: str = "",
+    phase: str = "",
     on_finish: Optional[Callable[[ManualCaptureSession], None]] = None,
     restart_on_finish: bool = True,
 ) -> tuple[Any, ManualCaptureSession]:
@@ -194,6 +202,8 @@ def start_manual_capture_hotkey(
     Args:
         session: 可选的会话对象，便于注入假采集器做测试。
         directory: 本轮截图保存目录。
+        task_id: 任务 ID，用于截图文件命名。
+        phase: 采集阶段（before / after），用于截图文件命名。
         on_finish: 结束本轮时回调（如写 manifest），在会话 finish 后调用。
         restart_on_finish: 结束后是否立即开启新一轮；分轮 CLI 应设为 False。
 
@@ -204,8 +214,12 @@ def start_manual_capture_hotkey(
 
     if not directory:
         raise ValueError("必须指定本轮截图保存目录")
+    if not task_id or not task.is_valid_task_id(task_id):
+        raise ValueError(f"非法 task_id：{task_id!r}")
+    if not task.is_valid_phase(phase):
+        raise ValueError(f"非法 phase：{phase!r}")
     session = session or ManualCaptureSession()
-    session.start(directory)  # 程序启动即开启第一轮会话
+    session.start(directory, task_id, phase)  # 程序启动即开启第一轮会话
 
     def _on_screenshot() -> None:
         path = session.capture_once()
@@ -218,7 +232,7 @@ def start_manual_capture_hotkey(
         if on_finish is not None:
             on_finish(session)
         if restart_on_finish:
-            session.start(directory)
+            session.start(directory, task_id, phase)
             print("[manual] 已开启新一轮（编号继续递增，不删除旧帧），可继续 Ctrl+Alt+S 截图")
 
     hotkeys = {

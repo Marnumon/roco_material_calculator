@@ -26,11 +26,13 @@ class _FakeCapturer:
         return True
 
 
-def _seed_frames(directory: str, numbers: list[int]) -> list[str]:
+def _seed_frames(
+    directory: str, numbers: list[int], task_id: str = "task-001", phase: str = "before"
+) -> list[str]:
     os.makedirs(directory, exist_ok=True)
     paths = []
     for number in numbers:
-        path = os.path.join(directory, f"frame_{number:03d}.png")
+        path = os.path.join(directory, f"{task_id}_{phase}_{number:03d}.png")
         with open(path, "wb") as handle:
             handle.write(f"original-{number}".encode())
         paths.append(path)
@@ -44,7 +46,7 @@ def test_start_preserves_existing_frames(tmp_path) -> None:
     originals = [open(p, "rb").read() for p in seeded]
 
     session = ManualCaptureSession(capturer=_FakeCapturer())
-    session.start(directory)
+    session.start(directory, "task-001", "before")
 
     for path, before in zip(seeded, originals):
         assert os.path.exists(path), f"旧帧被删除：{path}"
@@ -59,13 +61,13 @@ def test_capture_continues_numbering_without_overwrite(tmp_path) -> None:
 
     capturer = _FakeCapturer()
     session = ManualCaptureSession(capturer=capturer)
-    session.start(directory)
+    session.start(directory, "task-001", "before")
 
     first = session.capture_once()
     second = session.capture_once()
 
-    assert os.path.basename(first) == "frame_006.png"
-    assert os.path.basename(second) == "frame_007.png"
+    assert os.path.basename(first) == "task-001_before_006.png"
+    assert os.path.basename(second) == "task-001_before_007.png"
     assert open(seeded[-1], "rb").read() == frame_005  # frame_005 未被覆盖
 
 
@@ -76,13 +78,14 @@ def test_rounds_in_separate_directories_do_not_mix(tmp_path) -> None:
     before_seed = _seed_frames(before_dir, [1, 2])
 
     session = ManualCaptureSession(capturer=_FakeCapturer())
-    session.start(before_dir)
-    session.capture_once()
+    session.start(before_dir, "task-001", "before")
+    before_capture = session.capture_once()
     after_capture = None
     session.finish()
 
-    session.start(after_dir)
+    session.start(after_dir, "task-001", "after")
     after_capture = session.capture_once()
 
     assert os.path.exists(before_seed[0])  # BEFORE 帧仍在
-    assert os.path.basename(after_capture) == "frame_001.png"  # AFTER 独立计数
+    assert os.path.basename(before_capture) == "task-001_before_003.png"
+    assert os.path.basename(after_capture) == "task-001_after_001.png"  # AFTER 独立计数

@@ -85,7 +85,7 @@ def _guard_empty_round(
         )
     else:
         result.snapshot.completeness = "incomplete"
-        note = f"{phase} 轮次目录无 frame_*.png，无法构建快照"
+        note = f"{phase} 轮次目录无有效截图（命名格式：<任务名>_{phase}_<编号>.png），无法构建快照"
     result.snapshot.failure_reason = "; ".join(
         part for part in (result.snapshot.failure_reason, note) if part
     )

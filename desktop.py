@@ -244,7 +244,7 @@ def infer_task_status(
 
 
 def _default_has_frames(task_id: str, phase: str) -> bool:
-    """默认帧存在性检查：目录下是否有 frame_NNN.png。"""
+    """默认帧存在性检查：目录下是否有 <task_id>_<phase>_NNN.png。"""
     try:
         return bool(manifest.scan_frames(task.round_directory(task_id, phase)))
     except OSError:
@@ -407,7 +407,6 @@ def viewer_frame_entries(task_id: str) -> list[tuple[str, str]]:
 
 # ---- 采集截图数据层（纯函数，便于测试；不触碰识别证据）----
 _CAPTURE_DONE = "__capture_done__"
-_FRAME_NAME_RE = re.compile(r"^frame_(\d+)\.png$")
 
 
 def capture_done_token(phase: str, pid: int | None = None) -> tuple[Any, ...]:
@@ -574,13 +573,17 @@ def visible_capture_frames(frames: list[str]) -> list[str]:
     return list(frames[:CAPTURE_THUMB_SLOTS])
 
 
-def _next_frame_number(frames: list[str]) -> int:
-    """从帧路径列表求最大 frame_NNN 编号。"""
+def _next_frame_number(
+    frames: list[str],
+    task_id: str | None = None,
+    phase: str | None = None,
+) -> int:
+    """从帧路径列表求最大帧编号（可限定任务与阶段）。"""
     highest = 0
     for path in frames:
-        match = _FRAME_NAME_RE.fullmatch(os.path.basename(path))
-        if match:
-            highest = max(highest, int(match.group(1)))
+        number = task.parse_frame_name(os.path.basename(path), task_id, phase)
+        if number is not None:
+            highest = max(highest, number)
     return highest
 
 
@@ -600,7 +603,7 @@ def import_image_files(task_id: str, phase: str, src_paths: list[str]) -> dict[s
         result["errors"].append(f"无法创建目录：{exc}")
         return result
 
-    counter = _next_frame_number(phase_frames(task_id, phase))
+    counter = _next_frame_number(phase_frames(task_id, phase), task_id, phase)
     try:
         from PIL import Image
     except ImportError:
@@ -612,7 +615,9 @@ def import_image_files(task_id: str, phase: str, src_paths: list[str]) -> dict[s
             result["errors"].append(f"文件不存在：{src}")
             continue
         counter += 1
-        dst = os.path.join(directory, f"frame_{counter:03d}.png")
+        dst = os.path.join(
+            directory, task.frame_filename(task_id, phase, counter)
+        )
         try:
             with Image.open(src) as img:
                 img.convert("RGB").save(dst, "PNG")
@@ -632,14 +637,14 @@ def import_image_files(task_id: str, phase: str, src_paths: list[str]) -> dict[s
 
 
 def remove_phase_frame(task_id: str, phase: str, frame_path: str) -> bool:
-    """删除单个采集帧并重建 manifest；只允许删该 phase 目录内的 frame_NNN.png。"""
+    """删除单个采集帧并重建 manifest；只允许删该 phase 目录内按规则命名的帧。"""
     if not task.is_valid_phase(phase):
         return False
     directory = os.path.abspath(task.round_directory(task_id, phase))
     target = os.path.abspath(frame_path)
     if os.path.dirname(target) != directory:
         return False
-    if not _FRAME_NAME_RE.fullmatch(os.path.basename(target)):
+    if task.parse_frame_name(os.path.basename(target), task_id, phase) is None:
         return False
     if not os.path.isfile(target):
         return False

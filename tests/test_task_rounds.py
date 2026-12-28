@@ -72,3 +72,22 @@ def test_clear_current_task_id_removes_pointer(tmp_path, monkeypatch) -> None:
     assert task.read_current_task_id() is None
     # 文件已不存在再清视为成功。
     assert task.clear_current_task_id("t1") is True
+
+
+
+def test_frame_filename_and_parse() -> None:
+    name = task.frame_filename("20261227_153000", "before", 7)
+    assert name == "20261227_153000_before_007.png"
+    assert task.parse_frame_name(name) == 7
+    assert task.parse_frame_name(name, "20261227_153000", "before") == 7
+    assert task.parse_frame_name(name, "20261227_153000", "after") is None
+    assert task.parse_frame_name(name, "other", "before") is None
+    assert task.parse_frame_name("frame_007.png") is None
+    assert task.parse_frame_name("20261227_153000_before_abc.png") is None
+
+
+def test_frame_filename_rejects_invalid_args() -> None:
+    with pytest.raises(ValueError):
+        task.frame_filename("../bad", "before", 1)
+    with pytest.raises(ValueError):
+        task.frame_filename("t1", "middle", 1)
